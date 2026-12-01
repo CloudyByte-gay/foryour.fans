@@ -31,3 +31,6 @@ data:
   # refine, no override).
   CREATOR_OWNED_PDS_ENABLED: "false"
   CREATOR_OWNED_GATED_CONTENT_ENABLED: "false"
+  # atproto Spaces (docs/spaces-implementation.md): refused under
+  # NODE_ENV=production until the step 06 rollout is authorized.
+  ATPROTO_SPACES_ENABLED: "false"

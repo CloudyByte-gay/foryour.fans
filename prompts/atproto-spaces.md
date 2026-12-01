@@ -3,7 +3,9 @@
 Status: **planning only; no implementation or rollout authorized by this document**.
 Reviewed 2026-10-31; step 01 run 2026-12-01 against the public beta → **DEFER**
 (see [the readiness review](../docs/spaces-production-readiness.md) for the two
-remaining blocking gaps: security review and host adult-content policy). Start here when returning to this work.
+remaining blocking gaps: security review and host adult-content policy).
+Step 02 was built under an owner waiver on 2026-12-01, disabled; see
+[the implementation notes](../docs/spaces-implementation.md). Start here when returning to this work.
 
 Read [the research and target architecture](../docs/atproto-spaces.md) and
 [the readiness and migration runbook](../docs/atproto-spaces-readiness.md).
@@ -38,7 +40,8 @@ the gate. Do not mark the migration complete when an adapter or mock works.
 - Re-read the repository and upstream sources. Pin released specs, Lexicons,
   SDK and PDS versions; no invented endpoints or production `@alpha` tags.
 - Keep current runtime behavior until cohort cutover. `ATPROTO_SPACES_ENABLED`
-  is a **proposed future flag**, not a parsed/wired flag in today's code.
+  is parsed (default false, refused in production) and gates only the step 02
+  `checkAccess` endpoint; see `docs/spaces-implementation.md`.
 - Keep `CREATOR_OWNED_GATED_CONTENT_ENABLED` off in production and preserve its
   startup guard. Never route private writes through its public-repo PoC.
 - Keep storage adapters separate from entitlement decisions. Use one canonical

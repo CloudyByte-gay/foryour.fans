@@ -525,7 +525,7 @@ schema change. The abstraction did its job.
 
 - **Creator-owned PDS storage** (`prompts/creator-owned-pds.md`) — backend PoC in the tree, both flags (`CREATOR_OWNED_PDS_ENABLED`, `CREATOR_OWNED_GATED_CONTENT_ENABLED`) **default off**, gated content refused under `NODE_ENV=production`, **paused for privacy review**. The portability thesis for gated content depends on this landing safely.
 - **Bluesky-compatible dual-published public posts** (`prompts/bluesky-public-posts.md`) — **implemented**, still flag-gated behind `CREATOR_OWNED_PDS_ENABLED`; only default-on change is additive nullable linkage fields on API responses.
-- **AT Protocol Spaces** (`prompts/atproto-spaces.md`) — not built; `AtprotoSpacesContentRepository` is a throwing stub, never constructed. `ATPROTO_SPACES_ENABLED` is the guard name that spec will introduce (default false) — it is not yet a real entry in `config/env.ts` or `.env.example`, only referenced in code comments. Runs **dead last**, and only ever as a key-grant / permission transport over encrypted creator-owned storage — never the private-content storage backend.
+- **AT Protocol Spaces** (`prompts/atproto-spaces.md`) — not built; `AtprotoSpacesContentRepository` is a throwing stub, never constructed. `ATPROTO_SPACES_ENABLED` is now parsed (default false, refused in production) and gates only the step 02 `checkAccess` endpoint ([implementation notes](./spaces-implementation.md)). Runs **dead last**, and only ever as a key-grant / permission transport over encrypted creator-owned storage — never the private-content storage backend.
 
 ---
 

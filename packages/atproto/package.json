@@ -5,7 +5,9 @@
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "lint": "eslint -c ../../eslint.config.js src --max-warnings=0",
     "build": "tsc -p tsconfig.json",
@@ -13,6 +15,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@atproto/crypto": "0.5.9",
     "@types/node": "^22.20.1",
     "typescript": "^5.6.3",
     "vitest": "2.1.9"
@@ -24,7 +27,10 @@
     "@atproto/jwk-jose": "^0.2.4",
     "@atproto/oauth-client": "^0.8.4",
     "@atproto/oauth-client-node": "^0.5.4",
+    "@atproto/oauth-scopes": "0.6.0",
     "@atproto/oauth-types": "^0.7.5",
+    "@atproto/syntax": "0.8.0",
+    "@atproto/xrpc-server": "0.13.20",
     "@foryour-fans/lexicons": "workspace:*",
     "@foryour-fans/shared": "workspace:*"
   }

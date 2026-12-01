@@ -1,0 +1,165 @@
+import { P256Keypair, Secp256k1Keypair } from "@atproto/crypto";
+import { SpacePermission } from "@atproto/oauth-scopes";
+import { createServiceJwt } from "@atproto/xrpc-server";
+import { describe, expect, it } from "vitest";
+import {
+  AUDIENCE_SPACE_TYPE,
+  MANAGEDSPACE_CHECK_ACCESS_LXM,
+  SpaceServiceAuthError,
+  audienceSpaceUri,
+  creatorSpacesScope,
+  isSupportedSpacesHost,
+  parseSpaceRef,
+  verifyCheckAccessAuth,
+  type JtiReplayGuard,
+} from "./spaces.js";
+
+const AUTHORITY = "did:plc:creatorauthority1234567";
+const MANAGING_APP = "did:web:foryour.fans#foryour_fans_spaces";
+
+function memoryReplayGuard(): JtiReplayGuard {
+  const seen = new Set<string>();
+  return async (jti) => {
+    if (seen.has(jti)) return false;
+    seen.add(jti);
+    return true;
+  };
+}
+
+async function setup() {
+  const keypair = await Secp256k1Keypair.create();
+  const resolved: string[] = [];
+  const base = {
+    managingApp: MANAGING_APP,
+    isKnownAuthority: async (did: string) => did === AUTHORITY,
+    resolveSigningKey: async (did: string) => {
+      resolved.push(did);
+      if (did !== AUTHORITY) throw new Error("unknown DID");
+      return keypair.did();
+    },
+    replayGuard: memoryReplayGuard(),
+  };
+  const sign = (overrides: Partial<{ iss: string; aud: string; lxm: string | null; exp: number; keypair: typeof keypair }> = {}) =>
+    createServiceJwt({
+      iss: overrides.iss ?? AUTHORITY,
+      aud: overrides.aud ?? MANAGING_APP,
+      lxm: overrides.lxm === undefined ? MANAGEDSPACE_CHECK_ACCESS_LXM : overrides.lxm,
+      exp: overrides.exp,
+      keypair: overrides.keypair ?? keypair,
+    });
+  return { keypair, base, sign, resolved };
+}
+
+async function expectAuthError(promise: Promise<unknown>, code: SpaceServiceAuthError["code"]) {
+  await expect(promise).rejects.toBeInstanceOf(SpaceServiceAuthError);
+  await promise.catch((error: SpaceServiceAuthError) => expect(error.code).toBe(code));
+}
+
+describe("space identities", () => {
+  it("builds and parses audience space URIs", () => {
+    const uri = audienceSpaceUri(AUTHORITY, "3kabc123");
+    expect(uri).toBe(`at:space/${AUTHORITY}/${AUDIENCE_SPACE_TYPE}/3kabc123`);
+    expect(parseSpaceRef(uri)).toEqual({ spaceDid: AUTHORITY, spaceType: AUDIENCE_SPACE_TYPE, skey: "3kabc123", uri });
+  });
+
+  it("rejects non-space URIs", () => {
+    expect(parseSpaceRef(`at://${AUTHORITY}/fans.foryour.post/abc`)).toBeNull();
+    expect(parseSpaceRef("nonsense")).toBeNull();
+    expect(() => audienceSpaceUri("not-a-did", "k")).toThrow(TypeError);
+  });
+});
+
+describe("creatorSpacesScope", () => {
+  it("is a valid space scope covering create + manage on the creator's own audience spaces", () => {
+    const scope = creatorSpacesScope();
+    const parsed = SpacePermission.fromString(scope);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.spaceType).toBe(AUDIENCE_SPACE_TYPE);
+    expect(parsed!.authority).toBe("self");
+    expect(parsed!.matches({ spaceType: AUDIENCE_SPACE_TYPE, authority: "self", skey: "x", manage: "create" })).toBe(true);
+    // Never other space types.
+    expect(parsed!.matches({ spaceType: "com.example.forum", authority: "self", skey: "x", manage: "create" })).toBe(false);
+  });
+});
+
+describe("verifyCheckAccessAuth", () => {
+  it("accepts a correctly signed authority call and returns the issuer", async () => {
+    const { base, sign } = await setup();
+    const jwt = await sign();
+    await expect(verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` })).resolves.toBe(AUTHORITY);
+  });
+
+  it("rejects a missing or malformed header", async () => {
+    const { base } = await setup();
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: undefined }), "AuthMissing");
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: "Basic abc" }), "AuthMissing");
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: "Bearer not.a.jwt" }), "BadJwt");
+  });
+
+  it("never resolves keys for an unknown issuer (forged authority / SSRF gate)", async () => {
+    const { base, sign, resolved } = await setup();
+    const jwt = await sign({ iss: "did:web:attacker.example" });
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` }), "UnknownAuthority");
+    expect(resolved).toEqual([]);
+  });
+
+  it("rejects a known issuer signed with someone else's key", async () => {
+    const { base } = await setup();
+    const other = await Secp256k1Keypair.create();
+    const jwt = await createServiceJwt({ iss: AUTHORITY, aud: MANAGING_APP, lxm: MANAGEDSPACE_CHECK_ACCESS_LXM, keypair: other });
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` }), "BadJwt");
+  });
+
+  it("rejects the wrong audience, wrong lxm, and a missing lxm", async () => {
+    const { base, sign } = await setup();
+    for (const jwt of [
+      await sign({ aud: "did:web:other.app#spaces" }),
+      await sign({ aud: "did:web:foryour.fans" }),
+      await sign({ lxm: "com.atproto.space.getRecord" }),
+      await sign({ lxm: null }),
+    ]) {
+      await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` }), "BadJwt");
+    }
+  });
+
+  it("rejects an expired token", async () => {
+    const { base, sign } = await setup();
+    const jwt = await sign({ exp: Math.floor(Date.now() / 1000) - 5 });
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` }), "BadJwt");
+  });
+
+  it("rejects a replayed token", async () => {
+    const { base, sign } = await setup();
+    const jwt = await sign();
+    await verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` });
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` }), "ReplayedJwt");
+  });
+
+  it("rejects a did#service issuer", async () => {
+    const { base, sign } = await setup();
+    const jwt = await sign({ iss: `${AUTHORITY}#atproto_labeler` });
+    await expectAuthError(verifyCheckAccessAuth({ ...base, authorization: `Bearer ${jwt}` }), "BadJwt");
+  });
+
+  it("accepts a P-256 authority key too", async () => {
+    const { base } = await setup();
+    const p256 = await P256Keypair.create();
+    const jwt = await createServiceJwt({ iss: AUTHORITY, aud: MANAGING_APP, lxm: MANAGEDSPACE_CHECK_ACCESS_LXM, keypair: p256 });
+    await expect(
+      verifyCheckAccessAuth({ ...base, resolveSigningKey: async () => p256.did(), authorization: `Bearer ${jwt}` }),
+    ).resolves.toBe(AUTHORITY);
+  });
+});
+
+describe("isSupportedSpacesHost", () => {
+  it("matches exact https hostnames only", () => {
+    const hosts = ["pds.example.com"];
+    expect(isSupportedSpacesHost("https://pds.example.com", hosts)).toBe(true);
+    expect(isSupportedSpacesHost("https://PDS.example.com/", hosts)).toBe(true);
+    expect(isSupportedSpacesHost("https://evil.pds.example.com", hosts)).toBe(false);
+    expect(isSupportedSpacesHost("http://pds.example.com", hosts)).toBe(false);
+    expect(isSupportedSpacesHost("https://pds.example.com", [])).toBe(false);
+    expect(isSupportedSpacesHost(null, hosts)).toBe(false);
+    expect(isSupportedSpacesHost("http://localhost:2583", ["localhost"])).toBe(true);
+  });
+});

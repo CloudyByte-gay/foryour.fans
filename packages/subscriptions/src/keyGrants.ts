@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@foryour-fans/database";
-import { canAccess } from "./entitlements.js";
+import { evaluateEntitlement, type EntitlementDenialReason } from "./entitlements.js";
 
 /**
  * The entitlement → decryption-key boundary for creator-owned GATED content
@@ -23,16 +23,7 @@ import { canAccess } from "./entitlements.js";
 
 const DEFAULT_GRANT_TTL_MS = 24 * 60 * 60 * 1000;
 
-export type KeyGrantDenialReason =
-  | "not-authenticated"
-  | "unknown-content"
-  | "no-subscription"
-  | "subscription-not-active"
-  | "subscription-past-due"
-  | "subscription-canceled"
-  | "subscription-expired"
-  | "subscription-lapsed"
-  | "tier-too-low";
+export type KeyGrantDenialReason = "not-authenticated" | "unknown-content" | EntitlementDenialReason;
 
 export class ContentKeyNotFoundError extends Error {
   readonly reason: KeyGrantDenialReason = "unknown-content";
@@ -111,54 +102,20 @@ export class KeyGrantService {
       throw new ContentKeyNotFoundError(`No content key registered for ${params.subjectUri}`);
     }
 
-    const creatorDid = contentKey.creator.did;
-    const isCreator = params.subscriberDid === creatorDid;
-
+    // The one entitlement decision shared with API reads and Spaces
+    // checkAccess (entitlements.ts): status, period, blocks, tier ownership
+    // and hierarchy, creator status.
+    const decision = await evaluateEntitlement(this.prisma, {
+      subscriberDid: params.subscriberDid,
+      creatorDid: contentKey.creator.did,
+      requiredTierId: contentKey.audience === "TIER" ? (contentKey.requiredTierId ?? undefined) : undefined,
+    });
+    if (!decision.allowed) {
+      // Kept from the original contract: an unknown DID reads as "no subscription".
+      throw new KeyGrantDeniedError(decision.reason === "unknown-subscriber" ? "no-subscription" : decision.reason);
+    }
+    const subscriptionId = decision.subscriptionId;
     const subscriber = await this.prisma.user.findUnique({ where: { did: params.subscriberDid } });
-    if (!subscriber && !isCreator) {
-      throw new KeyGrantDeniedError("no-subscription");
-    }
-
-    let subscriptionId: string | null = null;
-
-    if (!isCreator) {
-      // Most-specific denial reason first, for honest errors and for the
-      // spec's "PENDING/PAST_DUE/CANCELED/EXPIRED must deny" test.
-      const anySub = await this.prisma.subscription.findFirst({
-        where: { subscriberUserId: subscriber!.id, creatorId: contentKey.creatorId },
-        orderBy: { createdAt: "desc" },
-      });
-      if (!anySub) {
-        throw new KeyGrantDeniedError("no-subscription");
-      }
-      switch (anySub.status) {
-        case "PENDING":
-          throw new KeyGrantDeniedError("subscription-not-active");
-        case "PAST_DUE":
-          throw new KeyGrantDeniedError("subscription-past-due");
-        case "CANCELED":
-          throw new KeyGrantDeniedError("subscription-canceled");
-        case "EXPIRED":
-          throw new KeyGrantDeniedError("subscription-expired");
-        case "ACTIVE":
-          break;
-      }
-      if (anySub.currentPeriodEnd && anySub.currentPeriodEnd.getTime() <= Date.now()) {
-        throw new KeyGrantDeniedError("subscription-lapsed");
-      }
-      subscriptionId = anySub.id;
-
-      // Tier hierarchy + the canonical ACTIVE re-check, reusing the one
-      // authority (canAccess) rather than re-deriving it here.
-      const allowed = await canAccess(this.prisma, {
-        subscriberDid: params.subscriberDid,
-        creatorDid,
-        requiredTierId: contentKey.audience === "TIER" ? (contentKey.requiredTierId ?? undefined) : undefined,
-      });
-      if (!allowed) {
-        throw new KeyGrantDeniedError("tier-too-low");
-      }
-    }
 
     const contentKeyBytes = this.unwrapKey(contentKey.wrappedKey);
     const expiresAt = new Date(Date.now() + this.grantTtlMs);

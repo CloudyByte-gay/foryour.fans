@@ -138,13 +138,14 @@ model Creator {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tiers         SubscriptionTier[]
-  subscriptions Subscription[]
-  payoutAccount PayoutAccount?
-  posts         Post[]
-  handleHistory CreatorHandleHistory[]
-  mediaAssets   MediaAsset[]
-  contentKeys   ContentKey[]
+  tiers          SubscriptionTier[]
+  subscriptions  Subscription[]
+  payoutAccount  PayoutAccount?
+  posts          Post[]
+  handleHistory  CreatorHandleHistory[]
+  mediaAssets    MediaAsset[]
+  contentKeys    ContentKey[]
+  audienceSpaces AudienceSpace[]
 
   /// Phase 14 — users this creator has banned from their own content/comments.
   /// See CreatorBlock below; distinct from the generic, portable UserBlock.
@@ -216,9 +217,10 @@ model SubscriptionTier {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  subscriptions Subscription[]
-  gatedPosts    Post[]
-  contentKeys   ContentKey[]
+  subscriptions  Subscription[]
+  gatedPosts     Post[]
+  contentKeys    ContentKey[]
+  audienceSpaces AudienceSpace[]
 
   @@map("subscription_tiers")
 }
@@ -715,6 +717,54 @@ model IndexedTier {
 
   @@index([did])
   @@map("indexed_tiers")
+}
+
+/// atproto Spaces step 02 (docs/spaces-implementation.md). ACTIVE spaces are
+/// the only ones `checkAccess` will consider; RETIRED is kept (never deleted)
+/// so a stale space URI keeps resolving to a deny instead of a lookup miss.
+enum AudienceSpaceStatus {
+  ACTIVE
+  RETIRED
+}
+
+/// The trusted mapping from a creator's permissioned space (atproto Spaces,
+/// `managedspace` policy, the creator's DID as authority) to the audience it
+/// holds. `checkAccess` resolves the audience ONLY from this row, never from
+/// anything the caller sends. One SUBSCRIBERS space per creator, plus one per
+/// minimum tier; `skey` is opaque and independent of tier names, prices and
+/// order. Private operational data: never published, never in a policy
+/// record. Not used unless ATPROTO_SPACES_ENABLED.
+model AudienceSpace {
+  id String @id @default(uuid()) @db.Uuid
+
+  creatorId String  @db.Uuid
+  creator   Creator @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  /// The space authority. Always the creator's own DID; stored so a
+  /// mapping survives being checked against `creator.did` on every call.
+  authorityDid String
+  spaceType    String
+  skey         String
+  /// Canonical `at:space/{authorityDid}/{spaceType}/{skey}`.
+  spaceUri     String @unique
+
+  audience      ContentKeyAudience
+  /// Required iff `audience` is TIER. Must belong to `creatorId`.
+  minimumTierId String?            @db.Uuid
+  minimumTier   SubscriptionTier?  @relation(fields: [minimumTierId], references: [id], onDelete: Restrict)
+
+  /// The `managingApp` (`did#serviceId`) written into the space's policy.
+  managingApp String
+
+  status AudienceSpaceStatus @default(ACTIVE)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([authorityDid, spaceType, skey])
+  @@index([creatorId])
+  @@index([authorityDid])
+  @@map("audience_spaces")
 }
 
 enum ContentKeyAudience {

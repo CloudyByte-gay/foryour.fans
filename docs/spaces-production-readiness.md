@@ -313,3 +313,14 @@ lifetimes; the next review confirms or adjusts them):
 
 If the project chooses to self-host the PDS, gap 2 becomes a policy decision
 for this project rather than a dependency on another host.
+
+### Waiver for step 02 (2026-12-01)
+
+The project owner waived the prerequisite gate for **step 02 only**, with the
+integration disabled, refused in production and no content migration.
+Gaps 1–2 stay open, and this decision stays DEFER. What was built, and what
+step 02 could not verify live, is in [the implementation notes](./spaces-implementation.md).
+Two project-side findings above are now resolved:
+
+- `canAccess` checks period end and tier ownership (PR #37).
+- `KeyGrantService` uses the same decision (`evaluateEntitlement`).

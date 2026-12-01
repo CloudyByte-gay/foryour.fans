@@ -8,3 +8,4 @@ export * from "./payoutAccounts.js";
 export * from "./providers/types.js";
 export * from "./providers/fakePaymentProvider.js";
 export * from "./providers/fakePayoutProvider.js";
+export * from "./spaceAccess.js";

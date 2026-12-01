@@ -9,7 +9,12 @@ import { JoseKey } from "@atproto/jwk-jose";
 import { buildAtprotoLoopbackClientMetadata } from "@atproto/oauth-types";
 import type { OAuthClientMetadataInput } from "@atproto/oauth-types";
 
-const OAUTH_SCOPE = "atproto transition:generic";
+/**
+ * The scope every login requests. Passed explicitly at authorize time, so
+ * additional scopes declared in client metadata (see `additionalScopes`) are
+ * never requested from fans by accident.
+ */
+export const BASE_OAUTH_SCOPE = "atproto transition:generic";
 
 /**
  * The minimal surface apps/api's auth routes actually call. Routes depend
@@ -21,7 +26,7 @@ const OAUTH_SCOPE = "atproto transition:generic";
 export interface OAuthClientLike {
   readonly clientMetadata: unknown;
   readonly jwks: unknown;
-  authorize(handle: string, options?: { state?: string; signal?: AbortSignal }): Promise<URL>;
+  authorize(handle: string, options?: { state?: string; signal?: AbortSignal; scope?: string }): Promise<URL>;
   callback(params: URLSearchParams): Promise<{ session: OAuthSession; state: string | null }>;
   /** Re-hydrates a durable AT OAuth grant so we can act on a DID's behalf outside their browser session — see packages/auth's Postgres-backed sessionStore. */
   restore(did: string): Promise<OAuthSession>;
@@ -40,6 +45,14 @@ export interface AtprotoOAuthConfig {
   mode: "loopback" | "hosted";
   /** Required when mode === "hosted". PEM-encoded EC (P-256) private key used for private_key_jwt client auth. */
   privateKeyPem?: string;
+  /**
+   * Scopes declared in client metadata on top of BASE_OAUTH_SCOPE, so a
+   * specific authorize call MAY request them (e.g. a creator's Spaces
+   * re-consent with `creatorSpacesScope()`). Declaring is not requesting:
+   * ordinary logins still ask for BASE_OAUTH_SCOPE only. Empty by default,
+   * which leaves the metadata exactly as before.
+   */
+  additionalScopes?: readonly string[];
 }
 
 export interface CreateOAuthClientOptions {
@@ -66,6 +79,7 @@ export async function createOAuthClient({
   sessionStore,
 }: CreateOAuthClientOptions): Promise<NodeOAuthClient> {
   const redirectUri = oauthCallbackRedirectUri(config.publicUrl);
+  const scope = [BASE_OAUTH_SCOPE, ...(config.additionalScopes ?? [])].join(" ");
 
   if (config.mode === "loopback") {
     // No keyset: the loopback client is a public/native client
@@ -74,7 +88,7 @@ export async function createOAuthClient({
     // docs/architecture.md for why this must never be used in production.
     return new NodeOAuthClient({
       clientMetadata: buildAtprotoLoopbackClientMetadata({
-        scope: OAUTH_SCOPE,
+        scope,
         redirect_uris: [redirectUri],
       }),
       stateStore,
@@ -96,7 +110,7 @@ export async function createOAuthClient({
     redirect_uris: [redirectUri],
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
-    scope: OAUTH_SCOPE,
+    scope,
     token_endpoint_auth_method: "private_key_jwt",
     token_endpoint_auth_signing_alg: "ES256",
     jwks_uri: oauthJwksUri(config.publicUrl),

@@ -27,6 +27,14 @@ function booleanEnvFlag(defaultValue: boolean) {
     });
 }
 
+/** A comma-separated env list; unset/empty → []. */
+function csvList() {
+  return z
+    .string()
+    .optional()
+    .transform((value) => (value?.trim() ? value.split(",").map((item) => item.trim()).filter(Boolean) : []));
+}
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -110,6 +118,35 @@ const envSchema = z
     CONTENT_KEY_WRAP_SECRET: z.string().min(16).optional(),
 
     /**
+     * atproto Spaces, step 02 (prompts/spaces/02-protocol-and-access.md,
+     * docs/spaces-implementation.md). OFF by default, and refused under
+     * NODE_ENV=production (see the refine below): production enabling is
+     * step 06 and needs its own authorization. When off, nothing Spaces-related
+     * is registered and behaviour is identical to before this flag existed.
+     *
+     * Independent of CREATOR_OWNED_GATED_CONTENT_ENABLED (the public-repo PoC):
+     * this path neither requires nor routes through it.
+     *
+     * - `ATPROTO_SPACES_MANAGING_APP`: our `did#serviceId`, written into each
+     *   audience space's managedspace policy and checked as the `aud` of the
+     *   space host's service auth. Required when enabled.
+     * - `ATPROTO_SPACES_ALLOWED_CLIENT_IDS`: OAuth client ids whose attested
+     *   reads `checkAccess` admits. Empty → only this deployment's own hosted
+     *   client id (server.ts).
+     * - `ATPROTO_SPACES_SUPPORTED_HOSTS`: PDS hostnames we have probed. A
+     *   creator on any other host is not eligible. Empty → none.
+     * - `ATPROTO_SPACES_CREATOR_DIDS`: the opt-in creator cohort. Empty → none.
+     */
+    ATPROTO_SPACES_ENABLED: booleanEnvFlag(false),
+    ATPROTO_SPACES_MANAGING_APP: z
+      .string()
+      .regex(/^did:[a-z]+:[A-Za-z0-9._:%-]+#[A-Za-z0-9_-]+$/, "must be a did#serviceId")
+      .optional(),
+    ATPROTO_SPACES_ALLOWED_CLIENT_IDS: csvList(),
+    ATPROTO_SPACES_SUPPORTED_HOSTS: csvList(),
+    ATPROTO_SPACES_CREATOR_DIDS: csvList(),
+
+    /**
      * Phase 15 (Production Hardening) — closes a gap `prompts/security-hardening.md`
      * flagged: `apps/api/src/server.ts` used to wire `new FakePaymentProvider()`
      * unconditionally, with no env-driven choice and no guard against it
@@ -172,6 +209,17 @@ const envSchema = z
       path: ["CONTENT_KEY_WRAP_SECRET"],
     },
   )
+  .refine((env) => !env.ATPROTO_SPACES_ENABLED || Boolean(env.ATPROTO_SPACES_MANAGING_APP), {
+    message: "ATPROTO_SPACES_MANAGING_APP is required when ATPROTO_SPACES_ENABLED=true",
+    path: ["ATPROTO_SPACES_MANAGING_APP"],
+  })
+  // Spaces step 02 stops with the integration disabled; production enabling
+  // is step 06 and needs explicit authorization (docs/spaces-production-readiness.md
+  // is DEFER). Remove this refine only as part of that step.
+  .refine((env) => env.NODE_ENV !== "production" || !env.ATPROTO_SPACES_ENABLED, {
+    message: "ATPROTO_SPACES_ENABLED must never be true with NODE_ENV=production until the Spaces rollout (step 06) is authorized.",
+    path: ["ATPROTO_SPACES_ENABLED"],
+  })
   .refine((env) => env.ATPROTO_OAUTH_MODE !== "hosted" || Boolean(env.ATPROTO_OAUTH_PRIVATE_KEY), {
     message: "ATPROTO_OAUTH_PRIVATE_KEY is required when ATPROTO_OAUTH_MODE=hosted",
     path: ["ATPROTO_OAUTH_PRIVATE_KEY"],
