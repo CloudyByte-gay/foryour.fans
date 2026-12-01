@@ -142,6 +142,10 @@ Gated media as a plain blob → **rejected** (world-readable).
 
 ## 3. atproto Spaces / permissioned data
 
+> **2026-12-01:** Spaces is now in public beta and several details in this section
+> (e.g. delegation-token lifetime, now 60 s single-use) changed. This section is
+> historical; current facts are in [`spaces-production-readiness.md`](./spaces-production-readiness.md).
+
 **[SPEC]** Proposal `0016-permissioned-data`; shipped as the **"atproto Spaces
 alpha"** (2025). A *Space* is an authorization + sync boundary identified by
 `(space authority DID, space type NSID, space key)`. It is designed for exactly

@@ -1,12 +1,14 @@
 # Spaces readiness and migration runbook
 
-Status on 2026-10-31: **DEFER production adoption**. This is a future runbook,
-not evidence that a rehearsal or rollout occurred. Read [the design](./atproto-spaces.md)
+Status on 2026-12-01: **DEFER** (prerequisite and production). Spaces entered
+public beta on 2026-12-01; dated gate evidence is in
+[the readiness review](./spaces-production-readiness.md). This is a future
+runbook, not evidence that a rehearsal or rollout occurred. Read [the design](./atproto-spaces.md)
 and [the prompt sequence](../prompts/atproto-spaces.md).
 
 ## Evidence gates
 
-All rows are **unverified** except the current alpha warning. The future report
+Current per-gate status lives in `spaces-production-readiness.md`. The future report
 must record dates, source/release links, versions, environment, results and open
 issues. Unknown or failed gates mean DEFER; a calendar date does not mean GO.
 

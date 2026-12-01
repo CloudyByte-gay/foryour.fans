@@ -1,7 +1,9 @@
 # Future migration to AT Protocol Spaces
 
 Status: **planning only; no implementation or rollout authorized by this document**.
-Reviewed 2026-10-31. Start here when returning to this work.
+Reviewed 2026-10-31; step 01 run 2026-12-01 against the public beta → **DEFER**
+(see [the readiness review](../docs/spaces-production-readiness.md) for the two
+remaining blocking gaps: security review and host adult-content policy). Start here when returning to this work.
 
 Read [the research and target architecture](../docs/atproto-spaces.md) and
 [the readiness and migration runbook](../docs/atproto-spaces-readiness.md).
@@ -26,7 +28,7 @@ inside it. Shipping the deferred encrypted-public-repo PoC is not a prerequisite
 | 06 | [Rollout](./spaces/06-rollout.md) | Separately authorized production canary, rollout and later cleanup |
 
 Each prompt is a **future task**, not an instruction to execute now. Run in
-separate sessions. Step 01 can be repeated while upstream remains alpha.
+separate sessions. Step 01 can be repeated while gaps remain open.
 Steps 02–05 need its prerequisite GO. Step 06 needs all production gates plus
 explicit deployment authorization in that session. A calendar date never opens
 the gate. Do not mark the migration complete when an adapter or mock works.

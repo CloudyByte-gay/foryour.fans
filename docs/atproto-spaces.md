@@ -1,6 +1,11 @@
 # AT Protocol Spaces: future migration design
 
 Reviewed **2026-10-31**. Status: **future plan; not implemented or enabled**.
+**2026-12-01 update:** Spaces is in public beta. The
+[readiness review](./spaces-production-readiness.md) revalidates the draft
+details below against proposal 0016 `9624615` and records DEFER; it confirms
+`managedspace` + `checkAccess` as the gating contract and rejects Atmosphere
+Groups for paid gating. Where this document and the review differ, the review wins.
 Start with [the prompt sequence](../prompts/atproto-spaces.md). Operational gates
 and cutover steps are in [the runbook](./atproto-spaces-readiness.md).
 
