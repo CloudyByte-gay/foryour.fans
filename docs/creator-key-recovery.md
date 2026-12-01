@@ -1,0 +1,182 @@
+# Creator content-key recovery
+
+Status (2026-12-01):
+
+- **(a) Passphrase export: implemented.**
+- **(b) Copy kept in the creator's own space: designed, not built.** It is
+  blocked on the Spaces gates in
+  [`spaces-production-readiness.md`](./spaces-production-readiness.md).
+
+Gated posts on the creator-owned path are encrypted with per-post AES-256-GCM
+content keys. foryour.fans generates those keys and stores them wrapped under
+`CONTENT_KEY_WRAP_SECRET` (see `packages/media/src/encryption.ts`). If only
+foryour.fans can unwrap them, a creator who leaves, or outlives us, owns
+ciphertext they can't read. Recovery closes that gap. It is a prerequisite
+for any Spaces cutover ([design](./atproto-spaces.md)).
+
+Scope today: content keys exist only when `CREATOR_OWNED_GATED_CONTENT_ENABLED`
+is on (dev only). With it off, gated posts stay in Postgres, unencrypted at
+the app layer, and the export route returns 501, like `POST /content-keys/grant`.
+
+## (a) Passphrase export
+
+`POST /creators/me/content-keys/export` takes `{ "passphrase": "…" }` (at
+least 12 characters) and returns an export file as a JSON download.
+
+- It needs a session and a CSRF token.
+- It only exports the session's own DID.
+- It returns 404 for a non-creator.
+- It is limited to 5 requests per minute per IP, because each export runs
+  a ~128 MiB scrypt.
+- The passphrase is used once and never stored. Request bodies are not
+  logged.
+
+To open an export offline, without foryour.fans:
+
+```sh
+node packages/media/dist/scripts/openKeyExport.js export.json > keys.json
+# passphrase from FORYOUR_FANS_EXPORT_PASSPHRASE, or prompted on the terminal
+```
+
+The library calls are `openKeyExport(file, [passphraseIdentity(passphrase)])`
+and `createKeyExport(...)`, both from `@foryour-fans/media`.
+
+### Format v1 (`foryour.fans/content-key-export`)
+
+The design is like [age](https://age-encryption.org): a random 32-byte
+**file key** encrypts the payload, and each **recipient stanza**
+independently wraps that file key.
+
+```jsonc
+{
+  "format": "foryour.fans/content-key-export",
+  "version": 1,
+  "creatorDid": "did:plc:…",
+  "createdAt": "2026-12-01T19:22:27.956Z",
+  "keyCount": 2,
+  "recipients": [
+    { "type": "scrypt", "salt": "<b64 16B>", "logN": 17, "r": 8, "p": 1,
+      "iv": "<b64 12B>", "wrappedKey": "<b64 ciphertext‖tag>" }
+  ],
+  "payload": { "algorithm": "AES-256-GCM", "iv": "<b64 12B>", "ciphertext": "<b64 ciphertext‖tag>" }
+}
+```
+
+**Header binding.** Let `H` be:
+
+```
+H = SHA-256( format ‖ "\n" ‖ version ‖ "\n" ‖ creatorDid ‖ "\n" ‖ createdAt ‖ "\n" ‖ keyCount )
+```
+
+where each field is written as its UTF-8 string form. Every GCM operation
+uses `H` as additional data, so editing the header breaks decryption.
+
+**Payload.**
+
+- Encryption: AES-256-GCM under the file key, with additional data `H`.
+- Plaintext: `{"keys": [ExportedContentKey…]}`, with exactly `keyCount`
+  entries.
+- Each `ExportedContentKey` has these fields: `subjectUri`, `subjectType`,
+  `postId`, `algorithm`, `key` (base64, 32 bytes), `audience`,
+  `requiredTier {id, atRkey, name} | null`, `accessPolicyUri`, `createdAt`.
+- Use the `atRkey` of `requiredTier` as the portable tier identifier.
+  `postId` and the tier `id` are internal to foryour.fans.
+
+**`scrypt` stanza.**
+
+- Key derivation: `KEK = scrypt(NFC(passphrase), salt, N = 2^logN, r, p, dkLen = 32)`.
+- Wrapping: the file key is wrapped with AES-256-GCM under `KEK`, with
+  additional data `H ‖ "\nrecipient:scrypt"`.
+- Writer parameters: `logN = 17`, `r = 8`, `p = 1`.
+- Opener limits: reject `logN` outside 15–20, `r > 16` or `p > 4`, so a
+  crafted file can't demand unbounded memory.
+
+**Rules for openers:**
+
+- Reject any other `format` or `version`.
+- Skip stanzas whose `type` you don't understand.
+- Any one stanza that unwraps opens the file.
+
+That last rule is how (b) and later recipient types can be added without
+a format change: `KeyExportRecipient` / `KeyExportIdentity` in
+`packages/media/src/keyExport.ts`.
+
+### Threat model
+
+- **The export is only as strong as the passphrase.** scrypt at 2^17 slows
+  guessing but cannot save a weak passphrase. The minimum is 12 characters.
+  The UI should push for a generated passphrase.
+- **The passphrase reaches our server.** Key derivation runs server-side.
+  This adds no new trust, because the server can already unwrap every
+  content key. The passphrase only exists in memory for the length of the
+  request.
+- **Recovery does not remove our access.** foryour.fans can still decrypt.
+  Recovery gives the creator *independence* from us, not *confidentiality*
+  from us.
+- **An export is a snapshot.** Posts created after it are not included, so
+  creators must re-export. (b) removes this limitation.
+- **A file plus its passphrase unlocks everything.** The holder can decrypt
+  every gated post and media item in the export, across all tiers, wherever
+  they can obtain the ciphertext. Treat the file like a password vault.
+
+## (b) Keeping the export in the creator's own space
+
+**Why not wrap to the creator's PDS key?** The Spaces beta gives every
+account a `#atproto_kem` key. In `@atproto/pds 0.6.1` it is a secp256k1 key
+that the PDS generates and holds itself, and it is used only for space-sync
+HMACs (`actor-store.js`; `com.atproto.server.reserveKemKey`). No endpoint
+lets an app or the account decrypt with it. Anything wrapped to it would be
+unrecoverable. If atproto later exposes app-usable decryption for that key,
+it becomes one more recipient type (`atproto-kem`).
+
+**Design.** The workable "tie it to the creator's identity" option is to
+store the export in a **personal space** that the creator's DID controls:
+
+| Piece | Proposal |
+|---|---|
+| Space type | `fans.foryour.keyVault`, `key: literal:self`, policy `com.atproto.personalspace.policy`. Only the authority (the creator) and apps they authorize can read it |
+| Record | `fans.foryour.keyVault.export`: `{ export: <format v1 file>, keyCount, createdAt }` |
+| Size | Space records are limited to 1 MiB, which fits about 2,000 keys. Larger exports go in a blob (`com.atproto.repo.uploadBlob`, referenced from the record) |
+| OAuth | `space:fans.foryour.keyVault?manage=create&action=create,update` for the creator. This joins the `space:` scope work in Spaces step 02 |
+
+**What this adds:**
+
+- The export lives in the creator's own repo.
+- It moves with their account (`getRepo` / `importRepo`).
+- It survives foryour.fans going away.
+- Any app the creator authorizes can find it.
+
+**Keep the passphrase layer inside the space.** Spaces are access control,
+not end-to-end encryption, so the PDS operator could otherwise read the keys.
+
+**Making it update automatically.** A vault copy that updates on its own
+can't require the passphrase on every write, and we never keep the
+passphrase. The intended fix is a **creator recovery key** recipient
+(`x25519`):
+
+1. The creator's browser generates an X25519 key pair.
+2. The private half is stored as its own passphrase-protected record in the
+   vault.
+3. The server encrypts each new export to the public half (ECDH plus HKDF
+   to wrap the file key), and writes it to the vault without needing the
+   passphrase.
+
+The format's recipient list already allows for this. Building it requires
+a key-generation step in the creator UI.
+
+**Gates.** (b) is Spaces work, so it follows the readiness DEFER. Only the
+security-review gap applies here. The host adult-content gap doesn't,
+because a vault holds keys, not content.
+
+It is the smallest possible first Spaces use: a personal space with no
+subscribers and no `managedspace`. That makes it a good first staging
+experiment once step 02 opens.
+
+## Not done yet
+
+- **Web UI.** There is no creator-settings screen for exporting yet. The
+  creator-owned path itself is dev-only.
+- **Import.** There is no endpoint to restore keys into a new foryour.fans
+  instance. A rebuilding service reads the export directly with `openKeyExport`.
+- **Key rotation and `CONTENT_KEY_WRAP_SECRET` rotation.** Both are out of
+  scope here.

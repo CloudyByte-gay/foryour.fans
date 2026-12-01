@@ -260,7 +260,12 @@ export function buildApp({
     await scope.register(likesRoutes, { prisma, contentRepository, likeService: likes });
     await scope.register(mediaRoutes, { prisma, objectStorage, mediaProcessor, contentRepository });
     await scope.register(feedRoutes, { prisma, contentRepository, likeService: likes });
-    await scope.register(contentKeysRoutes, { prisma, keyGrantService });
+    await scope.register(contentKeysRoutes, {
+      prisma,
+      keyGrantService,
+      // Each export runs a ~128 MiB scrypt; same test-mode relaxation as above.
+      exportRateLimitMax: env.NODE_ENV === "test" ? 200 : 5,
+    });
 
     // Phase 14 — Trust and Safety.
     await scope.register(reportsRoutes, { prisma, classifier });

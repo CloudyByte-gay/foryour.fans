@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@foryour-fans/database";
+import { createKeyExport, passphraseRecipient } from "@foryour-fans/media";
 import {
   ContentKeyNotFoundError,
   KeyGrantDeniedError,
@@ -12,7 +13,22 @@ export interface ContentKeysRoutesOptions {
   prisma: PrismaClient;
   /** Absent unless CREATOR_OWNED_GATED_CONTENT_ENABLED — see app.ts. */
   keyGrantService?: KeyGrantService;
+  /** Per-IP limit on key exports (each one runs a ~128 MiB scrypt). Relaxed under test like the other limits. */
+  exportRateLimitMax?: number;
 }
+
+const NOT_ENABLED_MESSAGE =
+  "Gated creator-owned content is not enabled on this deployment. See docs/creator-owned-pds.md for the protocol gap.";
+
+/** Minimum passphrase length for a key export. The export is only as strong as this. */
+export const MIN_EXPORT_PASSPHRASE_LENGTH = 12;
+
+const exportBodySchema = z.object({
+  passphrase: z
+    .string()
+    .min(MIN_EXPORT_PASSPHRASE_LENGTH, `Passphrase must be at least ${MIN_EXPORT_PASSPHRASE_LENGTH} characters.`)
+    .max(1024),
+});
 
 const grantBodySchema = z.object({
   /** AT URI of the gated fans.foryour.post (or fans.foryour.media) record. */
@@ -35,13 +51,7 @@ const grantBodySchema = z.object({
 export async function contentKeysRoutes(app: FastifyInstance, opts: ContentKeysRoutesOptions): Promise<void> {
   app.post("/content-keys/grant", { preHandler: [requireSession, requireCsrf] }, async (request, reply) => {
     if (!opts.keyGrantService) {
-      return reply.status(501).send({
-        error: {
-          message:
-            "Gated creator-owned content is not enabled on this deployment. See docs/creator-owned-pds.md for the protocol gap.",
-          statusCode: 501,
-        },
-      });
+      return reply.status(501).send({ error: { message: NOT_ENABLED_MESSAGE, statusCode: 501 } });
     }
 
     const parsed = grantBodySchema.safeParse(request.body);
@@ -74,4 +84,50 @@ export async function contentKeysRoutes(app: FastifyInstance, opts: ContentKeysR
       throw error;
     }
   });
+
+  /**
+   * `POST /creators/me/content-keys/export` — the creator's own recovery path
+   * for their gated content keys (docs/creator-key-recovery.md). Returns a
+   * versioned export file whose payload is encrypted under a passphrase the
+   * creator supplies; openable offline with the format spec or
+   * `packages/media`'s open-key-export CLI, without foryour.fans.
+   *
+   * Only the session's own DID is exported, never a DID from the request.
+   * The passphrase is used once to derive a wrapping key and is never stored
+   * or logged. Per-IP rate limited because each export runs scrypt.
+   */
+  app.post(
+    "/creators/me/content-keys/export",
+    {
+      preHandler: [requireSession, requireCsrf],
+      config: { rateLimit: { max: opts.exportRateLimitMax ?? 5, timeWindow: "1 minute" } },
+    },
+    async (request, reply) => {
+      if (!opts.keyGrantService) {
+        return reply.status(501).send({ error: { message: NOT_ENABLED_MESSAGE, statusCode: 501 } });
+      }
+
+      const parsed = exportBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply
+          .status(400)
+          .send({ error: { message: parsed.error.issues[0]?.message ?? "Invalid input.", statusCode: 400 } });
+      }
+
+      const creatorDid = request.session!.did;
+      const keys = await opts.keyGrantService.listOwnContentKeys(creatorDid);
+      if (!keys) {
+        return reply.status(404).send({ error: { message: "Not a creator yet.", statusCode: 404 } });
+      }
+
+      const file = await createKeyExport({ creatorDid, keys }, [passphraseRecipient(parsed.data.passphrase)]);
+      const date = file.createdAt.slice(0, 10);
+
+      return reply
+        .status(200)
+        .header("cache-control", "no-store")
+        .header("content-disposition", `attachment; filename="foryour-fans-content-keys-${date}.json"`)
+        .send(file);
+    },
+  );
 }

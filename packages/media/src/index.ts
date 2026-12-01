@@ -34,3 +34,21 @@ export {
   wrapContentKey,
 } from "./encryption.js";
 export type { EncryptedPayload } from "./encryption.js";
+export {
+  DEFAULT_SCRYPT_LOG_N,
+  KEY_EXPORT_FORMAT,
+  KEY_EXPORT_VERSION,
+  KeyExportError,
+  createKeyExport,
+  headerAad,
+  openKeyExport,
+  passphraseIdentity,
+  passphraseRecipient,
+} from "./keyExport.js";
+export type {
+  ExportedContentKey,
+  KeyExportFile,
+  KeyExportIdentity,
+  KeyExportRecipient,
+  KeyExportStanza,
+} from "./keyExport.js";
