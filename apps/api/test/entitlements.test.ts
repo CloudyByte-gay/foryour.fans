@@ -1,6 +1,6 @@
 import { canAccess, fakeWebhookDelivery } from "@foryour-fans/subscriptions";
 import { afterAll, describe, expect, it } from "vitest";
-import { cleanupUser, createTierFor, loginAndBecomeCreator, loginNewUser, prisma, redis } from "./helpers.js";
+import { cleanupUser, createTierFor, loginAndBecomeCreator, loginNewUser, prisma, redis, uniqueHandle } from "./helpers.js";
 
 afterAll(async () => {
   await prisma.$disconnect();
@@ -224,10 +224,10 @@ describe("canAccess", () => {
 });
 
 describe("canAccess — period end and tier ownership", () => {
-  async function activeSubscriber(creatorHandle: string, subscriberHandle: string) {
-    const creator = await loginAndBecomeCreator(creatorHandle);
+  async function activeSubscriber(creatorPrefix: string, subscriberPrefix: string) {
+    const creator = await loginAndBecomeCreator(uniqueHandle(creatorPrefix));
     const tierId = await createTierFor(creator);
-    const subscriber = await loginNewUser(subscriberHandle);
+    const subscriber = await loginNewUser(uniqueHandle(subscriberPrefix));
     const subscribeResponse = await subscriber.app.inject({
       method: "POST",
       url: `/creators/${creator.handle}/subscribe`,
@@ -241,7 +241,7 @@ describe("canAccess — period end and tier ownership", () => {
   }
 
   it("an ACTIVE subscription past its currentPeriodEnd is lapsed and grants no access", async () => {
-    const { creator, subscriber, subscriptionId } = await activeSubscriber("ivy3.test", "jack3.test");
+    const { creator, subscriber, subscriptionId } = await activeSubscriber("ivy-period", "jack-period");
     await prisma.subscription.update({
       where: { id: subscriptionId },
       data: { currentPeriodEnd: new Date(Date.now() - 60_000) },
@@ -258,7 +258,7 @@ describe("canAccess — period end and tier ownership", () => {
   });
 
   it("a renewal webhook advances the period and restores access to a lapsed subscription", async () => {
-    const { creator, subscriber, subscriptionId } = await activeSubscriber("kate3.test", "liam3.test");
+    const { creator, subscriber, subscriptionId } = await activeSubscriber("kate-period", "liam-period");
     await prisma.subscription.update({
       where: { id: subscriptionId },
       data: { currentPeriodEnd: new Date(Date.now() - 60_000) },
@@ -283,8 +283,8 @@ describe("canAccess — period end and tier ownership", () => {
   });
 
   it("a requiredTierId belonging to a different creator denies, even if its sortOrder is lower", async () => {
-    const { creator, subscriber } = await activeSubscriber("mona3.test", "nate3.test");
-    const otherCreator = await loginAndBecomeCreator("owen3.test");
+    const { creator, subscriber } = await activeSubscriber("mona-period", "nate-period");
+    const otherCreator = await loginAndBecomeCreator(uniqueHandle("owen-period"));
     const otherTierId = await createTierFor(otherCreator);
     await prisma.subscriptionTier.update({ where: { id: otherTierId }, data: { sortOrder: -100 } });
 
