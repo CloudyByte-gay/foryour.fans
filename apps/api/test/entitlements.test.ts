@@ -1,6 +1,6 @@
 import { canAccess, fakeWebhookDelivery } from "@foryour-fans/subscriptions";
 import { afterAll, describe, expect, it } from "vitest";
-import { cleanupUser, createTierFor, loginAndBecomeCreator, loginNewUser, prisma, redis } from "./helpers.js";
+import { cleanupUser, createTierFor, loginAndBecomeCreator, loginNewUser, prisma, redis, uniqueHandle } from "./helpers.js";
 
 afterAll(async () => {
   await prisma.$disconnect();
@@ -220,5 +220,83 @@ describe("canAccess", () => {
     await subscriber.app.close();
     await cleanupUser(creator.did);
     await cleanupUser(subscriber.did);
+  });
+});
+
+describe("canAccess — period end and tier ownership", () => {
+  async function activeSubscriber(creatorPrefix: string, subscriberPrefix: string) {
+    const creator = await loginAndBecomeCreator(uniqueHandle(creatorPrefix));
+    const tierId = await createTierFor(creator);
+    const subscriber = await loginNewUser(uniqueHandle(subscriberPrefix));
+    const subscribeResponse = await subscriber.app.inject({
+      method: "POST",
+      url: `/creators/${creator.handle}/subscribe`,
+      cookies: { ff_session: subscriber.sessionId },
+      headers: { "x-csrf-token": subscriber.csrfToken },
+      payload: { tierId },
+    });
+    const subscriptionId: string = subscribeResponse.json().id;
+    await activateSubscription(subscriber.app, subscriptionId);
+    return { creator, subscriber, tierId, subscriptionId };
+  }
+
+  it("an ACTIVE subscription past its currentPeriodEnd is lapsed and grants no access", async () => {
+    const { creator, subscriber, subscriptionId } = await activeSubscriber("ivy-period", "jack-period");
+    await prisma.subscription.update({
+      where: { id: subscriptionId },
+      data: { currentPeriodEnd: new Date(Date.now() - 60_000) },
+    });
+
+    const row = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+    expect(row.status).toBe("ACTIVE");
+    expect(await canAccess(prisma, { subscriberDid: subscriber.did, creatorDid: creator.did })).toBe(false);
+
+    await creator.app.close();
+    await subscriber.app.close();
+    await cleanupUser(creator.did);
+    await cleanupUser(subscriber.did);
+  });
+
+  it("a renewal webhook advances the period and restores access to a lapsed subscription", async () => {
+    const { creator, subscriber, subscriptionId } = await activeSubscriber("kate-period", "liam-period");
+    await prisma.subscription.update({
+      where: { id: subscriptionId },
+      data: { currentPeriodEnd: new Date(Date.now() - 60_000) },
+    });
+    const row = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+    const { rawBody } = fakeWebhookDelivery("subscription.renewed", row.providerSubscriptionId!);
+    await subscriber.app.inject({
+      method: "POST",
+      url: "/webhooks/fake",
+      headers: { "content-type": "application/json" },
+      payload: rawBody,
+    });
+
+    const renewed = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+    expect(renewed.currentPeriodEnd!.getTime()).toBeGreaterThan(Date.now());
+    expect(await canAccess(prisma, { subscriberDid: subscriber.did, creatorDid: creator.did })).toBe(true);
+
+    await creator.app.close();
+    await subscriber.app.close();
+    await cleanupUser(creator.did);
+    await cleanupUser(subscriber.did);
+  });
+
+  it("a requiredTierId belonging to a different creator denies, even if its sortOrder is lower", async () => {
+    const { creator, subscriber } = await activeSubscriber("mona-period", "nate-period");
+    const otherCreator = await loginAndBecomeCreator(uniqueHandle("owen-period"));
+    const otherTierId = await createTierFor(otherCreator);
+    await prisma.subscriptionTier.update({ where: { id: otherTierId }, data: { sortOrder: -100 } });
+
+    expect(
+      await canAccess(prisma, { subscriberDid: subscriber.did, creatorDid: creator.did, requiredTierId: otherTierId }),
+    ).toBe(false);
+
+    await creator.app.close();
+    await subscriber.app.close();
+    await otherCreator.app.close();
+    await cleanupUser(creator.did);
+    await cleanupUser(subscriber.did);
+    await cleanupUser(otherCreator.did);
   });
 });
