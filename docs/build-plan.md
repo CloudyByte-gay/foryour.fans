@@ -1,5 +1,7 @@
 # Build Plan
 
+**Spaces public beta (2026-12-01):** step 01 re-run against the beta; [readiness review](./spaces-production-readiness.md) records prerequisite and production **DEFER** pending two named gaps (security review, host adult-content policy); a PDS 0.6.1 source review closed the `checkAccess`-contract and public-blob gaps.
+
 **Future Spaces preparation (2026-10-31):** [research/design](./atproto-spaces.md),
 [readiness and migration runbook](./atproto-spaces-readiness.md), and
 [six sequenced prompts](../prompts/atproto-spaces.md) now define the future

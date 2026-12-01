@@ -193,7 +193,8 @@ rearchitecture specs (Bluesky-compatible public posts — shipped;
 creator-owned PDS storage — backend proof-of-concept, flag-gated and paused
 for a privacy review). Future Spaces migration is planned in
 [`docs/atproto-spaces.md`](./docs/atproto-spaces.md), with
-[readiness gates and a migration runbook](./docs/atproto-spaces-readiness.md) and
+[readiness gates and a migration runbook](./docs/atproto-spaces-readiness.md),
+[the 2026-12-01 beta readiness review (DEFER)](./docs/spaces-production-readiness.md) and
 [a six-step prompt sequence](./prompts/atproto-spaces.md). It targets encrypted
 subscriber content and media in creator-owned permissioned repos after Spaces
 is live and production-ready. This is preparation only; no runtime changes or
