@@ -45,8 +45,7 @@ export default function AboutPage() {
           Public posts are AT Protocol records: other apps on the network — including Bluesky — can
           read and replicate them. Subscriber-only content is deliberately{" "}
           <span className="text-foreground">not</span>{" "}
-          a public record — it stays within foryour.fans and is served only to entitled
-          subscribers.
+          a public record — only subscribers with access can see it.
         </p>
 
         <h2 className="font-display text-xl font-semibold text-foreground">Adult content</h2>

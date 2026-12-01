@@ -65,7 +65,7 @@ export const VISIBILITY_ORDER: PostVisibility[] = ["PUBLIC", "SUBSCRIBERS", "TIE
  */
 export const PUBLIC_POST_WARNING =
   "This publishes to Bluesky's open network (AT Protocol) and can be replicated by other apps. " +
-  "Subscriber-only content may be stored encrypted on AT Protocol, with access managed by foryour.fans.";
+  "Subscriber-only content is never published as a public record — only subscribers with access can see it.";
 
 /** Max attachments per post — mirror of `@foryour-fans/content`'s `MAX_POST_MEDIA`. */
 export const POST_MEDIA_MAX = 20;
