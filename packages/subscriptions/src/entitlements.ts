@@ -19,6 +19,14 @@ export interface CanAccessParams {
  *   failed payment pauses access immediately rather than granting a grace
  *   period, which is the conservative/safe-by-default choice absent any
  *   spec requirement either way.
+ * - An `ACTIVE` subscription whose `currentPeriodEnd` has passed is lapsed
+ *   and denies, matching KeyGrantService. This covers a missed or delayed
+ *   renewal/cancellation webhook: the row's status alone can't be trusted
+ *   past the period it was paid for. A null `currentPeriodEnd` is not
+ *   lapsed (no period recorded).
+ * - `requiredTierId` must belong to `creatorDid`'s creator. A tier from
+ *   another creator denies (fail closed) rather than being compared by
+ *   `sortOrder` across unrelated tier ladders.
  * - `requiredTierId`, when given, is checked via `SubscriptionTier.sortOrder`
  *   hierarchy, not exact match: a subscriber's tier grants access to any
  *   post gated at that tier's `sortOrder` *or lower* — reading Phase 7's
@@ -51,6 +59,9 @@ export async function canAccess(prisma: PrismaClient, params: CanAccessParams): 
   if (!subscription) {
     return false;
   }
+  if (subscription.currentPeriodEnd && subscription.currentPeriodEnd.getTime() <= Date.now()) {
+    return false;
+  }
 
   if (!params.requiredTierId) {
     return true;
@@ -60,8 +71,9 @@ export async function canAccess(prisma: PrismaClient, params: CanAccessParams): 
   }
 
   const requiredTier = await prisma.subscriptionTier.findUnique({ where: { id: params.requiredTierId } });
-  if (!requiredTier) {
-    // Gating content against a tier that no longer exists: fail closed.
+  if (!requiredTier || requiredTier.creatorId !== creator.id) {
+    // Gating content against a tier that no longer exists, or that belongs
+    // to a different creator: fail closed.
     return false;
   }
 

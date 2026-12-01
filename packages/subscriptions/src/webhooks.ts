@@ -27,10 +27,17 @@ export type WebhookOutcome = "processed" | "duplicate" | "ignored" | "stale";
  * (PAST_DUE — canAccess denies non-ACTIVE, see entitlements.ts), and a
  * refund by revoking access outright (CANCELED), never leaving a refunded
  * subscriber with paid access until the period they were refunded for ends.
+ *
+ * `subscription.renewed` (a successful recurring charge) also maps to
+ * ACTIVE, which advances `currentPeriodEnd` below. It is required, not
+ * cosmetic: canAccess and KeyGrantService both deny once `currentPeriodEnd`
+ * has passed, so without a renewal event every subscriber would lose
+ * access one period after activation.
  */
 function statusForEventType(type: string): SubscriptionStatus | null {
   switch (type) {
     case "subscription.activated":
+    case "subscription.renewed":
       return "ACTIVE";
     case "subscription.past_due":
     case "payment.failed":

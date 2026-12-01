@@ -118,6 +118,19 @@ describe("processWebhookEvent — out-of-order delivery", () => {
   });
 });
 
+describe("processWebhookEvent — renewals", () => {
+  it("a renewal keeps the subscription ACTIVE and advances currentPeriodEnd", async () => {
+    const { id, providerSubscriptionId } = await createSubscription();
+    await deliver("subscription.activated", providerSubscriptionId);
+    await prisma.subscription.update({ where: { id }, data: { currentPeriodEnd: new Date(Date.now() - 1000) } });
+
+    expect(await deliver("subscription.renewed", providerSubscriptionId)).toBe("processed");
+    const row = await prisma.subscription.findUniqueOrThrow({ where: { id } });
+    expect(row.status).toBe("ACTIVE");
+    expect(row.currentPeriodEnd!.getTime()).toBeGreaterThan(Date.now());
+  });
+});
+
 describe("processWebhookEvent — failed payments, cancellations, and refunds", () => {
   it("a failed payment moves an ACTIVE subscription to PAST_DUE, denying access without waiting for a grace period", async () => {
     const { id, providerSubscriptionId } = await createSubscription();

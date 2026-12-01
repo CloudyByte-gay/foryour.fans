@@ -222,3 +222,81 @@ describe("canAccess", () => {
     await cleanupUser(subscriber.did);
   });
 });
+
+describe("canAccess — period end and tier ownership", () => {
+  async function activeSubscriber(creatorHandle: string, subscriberHandle: string) {
+    const creator = await loginAndBecomeCreator(creatorHandle);
+    const tierId = await createTierFor(creator);
+    const subscriber = await loginNewUser(subscriberHandle);
+    const subscribeResponse = await subscriber.app.inject({
+      method: "POST",
+      url: `/creators/${creator.handle}/subscribe`,
+      cookies: { ff_session: subscriber.sessionId },
+      headers: { "x-csrf-token": subscriber.csrfToken },
+      payload: { tierId },
+    });
+    const subscriptionId: string = subscribeResponse.json().id;
+    await activateSubscription(subscriber.app, subscriptionId);
+    return { creator, subscriber, tierId, subscriptionId };
+  }
+
+  it("an ACTIVE subscription past its currentPeriodEnd is lapsed and grants no access", async () => {
+    const { creator, subscriber, subscriptionId } = await activeSubscriber("ivy3.test", "jack3.test");
+    await prisma.subscription.update({
+      where: { id: subscriptionId },
+      data: { currentPeriodEnd: new Date(Date.now() - 60_000) },
+    });
+
+    const row = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+    expect(row.status).toBe("ACTIVE");
+    expect(await canAccess(prisma, { subscriberDid: subscriber.did, creatorDid: creator.did })).toBe(false);
+
+    await creator.app.close();
+    await subscriber.app.close();
+    await cleanupUser(creator.did);
+    await cleanupUser(subscriber.did);
+  });
+
+  it("a renewal webhook advances the period and restores access to a lapsed subscription", async () => {
+    const { creator, subscriber, subscriptionId } = await activeSubscriber("kate3.test", "liam3.test");
+    await prisma.subscription.update({
+      where: { id: subscriptionId },
+      data: { currentPeriodEnd: new Date(Date.now() - 60_000) },
+    });
+    const row = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+    const { rawBody } = fakeWebhookDelivery("subscription.renewed", row.providerSubscriptionId!);
+    await subscriber.app.inject({
+      method: "POST",
+      url: "/webhooks/fake",
+      headers: { "content-type": "application/json" },
+      payload: rawBody,
+    });
+
+    const renewed = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+    expect(renewed.currentPeriodEnd!.getTime()).toBeGreaterThan(Date.now());
+    expect(await canAccess(prisma, { subscriberDid: subscriber.did, creatorDid: creator.did })).toBe(true);
+
+    await creator.app.close();
+    await subscriber.app.close();
+    await cleanupUser(creator.did);
+    await cleanupUser(subscriber.did);
+  });
+
+  it("a requiredTierId belonging to a different creator denies, even if its sortOrder is lower", async () => {
+    const { creator, subscriber } = await activeSubscriber("mona3.test", "nate3.test");
+    const otherCreator = await loginAndBecomeCreator("owen3.test");
+    const otherTierId = await createTierFor(otherCreator);
+    await prisma.subscriptionTier.update({ where: { id: otherTierId }, data: { sortOrder: -100 } });
+
+    expect(
+      await canAccess(prisma, { subscriberDid: subscriber.did, creatorDid: creator.did, requiredTierId: otherTierId }),
+    ).toBe(false);
+
+    await creator.app.close();
+    await subscriber.app.close();
+    await otherCreator.app.close();
+    await cleanupUser(creator.did);
+    await cleanupUser(subscriber.did);
+    await cleanupUser(otherCreator.did);
+  });
+});

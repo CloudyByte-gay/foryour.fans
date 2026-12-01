@@ -67,6 +67,7 @@ export class FakePaymentProvider implements PaymentProvider {
 
 export type FakeWebhookType =
   | "subscription.activated"
+  | "subscription.renewed"
   | "subscription.past_due"
   | "subscription.canceled"
   | "payment.failed"
