@@ -124,8 +124,8 @@ export function BuiltOnAtproto() {
           <p className="font-medium">Public posts are on the open network</p>
           <p className="text-sm text-muted">
             Anything public can be read and replicated by Bluesky and other AT Protocol apps.
-            Subscriber-only content is different — it stays in foryour.fans and never becomes a
-            public record.
+            Subscriber-only content is different — it&rsquo;s never published as a public record,
+            and only subscribers with access can see it.
           </p>
         </div>
       </div>

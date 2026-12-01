@@ -68,10 +68,10 @@ describe("visibility metadata", () => {
     }
   });
 
-  it("explains public replication and encrypted subscriber-only storage", () => {
+  it("explains public replication and that subscriber-only content is never public", () => {
     expect(PUBLIC_POST_WARNING).toBe(
       "This publishes to Bluesky's open network (AT Protocol) and can be replicated by other apps. " +
-        "Subscriber-only content may be stored encrypted on AT Protocol, with access managed by foryour.fans.",
+        "Subscriber-only content is never published as a public record — only subscribers with access can see it.",
     );
   });
 });
