@@ -99,6 +99,8 @@ foryour.fans to decrypt; describe that honestly. Dropping encryption requires
 a separate threat-model decision, not an upstream launch announcement.
 
 Creator ownership of bytes is incomplete if only our service can unwrap keys.
+A passphrase export now exists; see [creator key recovery](./creator-key-recovery.md),
+which also designs the in-space vault.
 Before cutover, implement and exercise creator recovery/export or key transfer
 to another compatible service without exporting billing or publishing keys.
 Specify key custody, moderation access, rotation and retention. Revoking future

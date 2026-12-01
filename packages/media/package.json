@@ -10,7 +10,8 @@
     "lint": "eslint -c ../../eslint.config.js src --max-warnings=0",
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "open-key-export": "node dist/scripts/openKeyExport.js"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",

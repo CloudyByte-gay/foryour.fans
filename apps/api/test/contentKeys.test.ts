@@ -8,6 +8,8 @@ import {
   decryptText,
   encryptText,
   generateContentKey,
+  openKeyExport,
+  passphraseIdentity,
   unwrapContentKey,
   wrapContentKey,
 } from "@foryour-fans/media";
@@ -186,6 +188,84 @@ describe("POST /content-keys/grant", () => {
     expect(pds.all(creator.did).map((r) => r.value.$type).sort()).toEqual(
       [NSID.accessPolicy, NSID.post].sort(),
     );
+  });
+});
+
+describe("POST /creators/me/content-keys/export", () => {
+  const PASSPHRASE = "a long creator recovery passphrase";
+
+  function exportAs(session: TestSession, payload: unknown, csrf = true) {
+    return session.app.inject({
+      method: "POST",
+      url: "/creators/me/content-keys/export",
+      cookies: { ff_session: session.sessionId },
+      headers: csrf ? { "x-csrf-token": session.csrfToken } : {},
+      payload: payload as Record<string, unknown>,
+    });
+  }
+
+  it("exports the creator's keys under their passphrase; the export decrypts their PDS ciphertext offline", async () => {
+    const first = await gatedPost("first subscriber-only post");
+    await gatedPost("second subscriber-only post");
+
+    const res = await exportAs(creator, { passphrase: PASSPHRASE });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers["content-disposition"]).toMatch(/^attachment; filename="foryour-fans-content-keys-/);
+    expect(res.body).not.toContain(PASSPHRASE);
+
+    const opened = await openKeyExport(res.json(), [passphraseIdentity(PASSPHRASE)]);
+    expect(opened.creatorDid).toBe(creator.did);
+    expect(opened.keys).toHaveLength(2);
+
+    const exported = opened.keys.find((k) => k.subjectUri === first.subjectUri)!;
+    expect(exported).toMatchObject({ subjectType: "post", postId: first.id, audience: "SUBSCRIBERS" });
+    const record = pds.get(creator.did, NSID.post, first.subjectUri.split("/").pop()!) as {
+      encryptedBody: { ciphertext: string; iv: string; algorithm: "AES-256-GCM" };
+    };
+    expect(decryptText(record.encryptedBody, Buffer.from(exported.key, "base64"))).toBe("first subscriber-only post");
+  });
+
+  it("does not open with the wrong passphrase", async () => {
+    await gatedPost("secret");
+    const res = await exportAs(creator, { passphrase: PASSPHRASE });
+    await expect(openKeyExport(res.json(), [passphraseIdentity("not the right passphrase")])).rejects.toThrow();
+  });
+
+  it("never includes another creator's keys", async () => {
+    await gatedPost("creator one's post");
+    const other = await loginAndBecomeCreator(uniqueHandle("cok-other"), {
+      contentRepository: creatorOwnedRepo(),
+      keyGrantService: keyGrantService(),
+    });
+
+    const res = await exportAs(other, { passphrase: PASSPHRASE });
+    expect(res.statusCode).toBe(200);
+    expect((await openKeyExport(res.json(), [passphraseIdentity(PASSPHRASE)])).keys).toEqual([]);
+    await cleanupUser(other.did);
+  });
+
+  it("rejects a short passphrase (400)", async () => {
+    const res = await exportAs(creator, { passphrase: "too short" });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("is 404 for a signed-in non-creator", async () => {
+    const res = await exportAs(subscriber, { passphrase: PASSPHRASE });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("requires the CSRF token", async () => {
+    const res = await exportAs(creator, { passphrase: PASSPHRASE }, false);
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("returns 501 when gated creator-owned content is not enabled on the deployment", async () => {
+    const plain = await loginAndBecomeCreator(uniqueHandle("cok-plain-exp"));
+    const res = await exportAs(plain, { passphrase: PASSPHRASE });
+    expect(res.statusCode).toBe(501);
+    await plain.app.close();
+    await cleanupUser(plain.did);
   });
 });
 

@@ -65,6 +65,24 @@ export interface ContentKeyGrantResult {
   expiresAt: Date;
 }
 
+/**
+ * One of a creator's own content keys, unwrapped, for the creator's
+ * passphrase-protected key export (docs/creator-key-recovery.md). Shape
+ * matches `ExportedContentKey` in @foryour-fans/media's keyExport.ts.
+ */
+export interface CreatorContentKey {
+  subjectUri: string;
+  subjectType: string;
+  postId: string | null;
+  algorithm: string;
+  /** Base64 raw content key. */
+  key: string;
+  audience: string;
+  requiredTier: { id: string; atRkey: string | null; name: string } | null;
+  accessPolicyUri: string | null;
+  createdAt: string;
+}
+
 export interface KeyGrantServiceOptions {
   grantTtlMs?: number;
 }
@@ -165,6 +183,37 @@ export class KeyGrantService {
       contentKeyBase64: contentKeyBytes.toString("base64"),
       expiresAt,
     };
+  }
+
+  /**
+   * Every content key belonging to the creator with this DID, unwrapped, for
+   * that creator's own key export. The caller must have verified that
+   * `creatorDid` is the authenticated session's DID: this returns raw keys.
+   * Returns null when the DID is not a creator.
+   */
+  async listOwnContentKeys(creatorDid: string): Promise<CreatorContentKey[] | null> {
+    const creator = await this.prisma.creator.findUnique({ where: { did: creatorDid } });
+    if (!creator) {
+      return null;
+    }
+    const rows = await this.prisma.contentKey.findMany({
+      where: { creatorId: creator.id },
+      include: { requiredTier: true },
+      orderBy: { createdAt: "asc" },
+    });
+    return rows.map((row) => ({
+      subjectUri: row.subjectUri,
+      subjectType: row.subjectType,
+      postId: row.postId,
+      algorithm: row.algorithm,
+      key: this.unwrapKey(row.wrappedKey).toString("base64"),
+      audience: row.audience,
+      requiredTier: row.requiredTier
+        ? { id: row.requiredTier.id, atRkey: row.requiredTier.atRkey, name: row.requiredTier.name }
+        : null,
+      accessPolicyUri: row.accessPolicyUri,
+      createdAt: row.createdAt.toISOString(),
+    }));
   }
 
   /**
