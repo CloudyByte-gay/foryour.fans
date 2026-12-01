@@ -320,6 +320,9 @@ The project owner waived the prerequisite gate for **step 02 only**, with the
 integration disabled, refused in production and no content migration.
 Gaps 1–2 stay open, and this decision stays DEFER. What was built, and what
 step 02 could not verify live, is in [the implementation notes](./spaces-implementation.md).
+A live test on one local reference PDS 0.6.1 now covers the `checkAccess`
+contract, admit/deny and revocation at mint; see the implementation notes. It
+is one instance, not the two the staging plan requires.
 Two project-side findings above are now resolved:
 
 - `canAccess` checks period end and tier ownership (PR #37).

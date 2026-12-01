@@ -141,16 +141,51 @@ than an error.
   the policy's `managingApp` or deleting the space. Content-key recovery is the
   passphrase export ([creator key recovery](./creator-key-recovery.md)).
 
+## Live evidence (2026-12-01)
+
+`apps/api/test/live/spaces-pds.live.ts` (`pnpm --filter @foryour-fans/api test:spaces-live`)
+runs our real `buildApp`, route and `createSigningKeyResolver` against a real
+`@atproto/pds@0.6.1`. That PDS comes from `@atproto/dev-env@0.7.29` with an
+in-process PLC and synthetic accounts, and our app sits behind an HTTPS proxy.
+The creator creates a managedspace with `@atproto/lex-space@0.1.0` and writes
+a record. All 7 checks pass.
+
+| Observed | Result |
+|---|---|
+| PDS → `checkAccess` service auth | `iss` = authority DID, `aud` = exact `did#serviceId`, `lxm` = checkAccess, `jti` present, 60 s expiry. Verified by our real code |
+| Creator's own writes | No `checkAccess` call (authority short-circuit) |
+| Fan via an attested client in our allowlist | `clientId` forwarded; read admitted, records synced |
+| Same fan, unattested client | No `clientId` sent → we deny → `SpaceNotFound` |
+| Non-subscriber via our client | Denied |
+| Subscription canceled | Denied at the next credential mint |
+| Public `repo.listRecords` for the space collection | Empty |
+
+Findings that shape step 03:
+
+- **Client attestation is required for our design.** The PDS forwards
+  `clientId` only when the reader attests with a confidential client (metadata
+  plus JWKS fetched over https). Our hosted OAuth client qualifies; loopback
+  dev mode cannot attest. A password or app-password session never sends one,
+  so fans reading with other apps are denied unless allowlisted.
+- **The PDS refuses** plain-http and loopback client metadata, and plain-http
+  managing-app endpoints. Local tests need `*.localtest.me` and a throwaway cert.
+- **Fans need no `space:` scope** to obtain a delegation token with a full
+  session. Not yet checked: whether a fan's OAuth session (scope
+  `atproto transition:generic`) can mint one, or which scope it needs.
+
+The test dependencies (`@atproto/dev-env` and the AppView/Ozone stack behind
+it) are apps/api devDependencies only. `better-sqlite3` is allowed to build in
+`pnpm-workspace.yaml`; `sharp` and `protobufjs` builds are denied. The API
+Docker build stage installs them, and `pnpm prune --prod` removes them from
+the final image.
+
 ## Not done in step 02 (blockers for step 03 and production)
 
-- **No live checks.** Nothing ran against a real or self-hosted PDS 0.6.1:
-  - that the PDS's service auth verifies against our endpoint;
-  - that the creator scope is accepted at authorization;
-  - that the app can sync as a delegate without fan scopes;
-  - credential expiry and revocation timing.
-
-  All of it is covered with signed JWTs and a fake key resolver only. Stand up
-  two reference PDS instances for step 03.
+- **Live checks still missing:**
+  - the creator `space:` scope at a real OAuth authorization;
+  - a fan's OAuth-session delegation;
+  - a second independent PDS instance and a third-party beta host;
+  - expiry and push revocation timing.
 - **No space creation on the creator's PDS.** `SpaceClient.createSpace` with
   `managedspace.policy` is not implemented, and there is no lifecycle handling
   (`SpaceDeleted`, policy drift).

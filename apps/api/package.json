@@ -15,7 +15,8 @@
     "migrate:pds": "node dist/scripts/migrateToPds.js",
     "lint": "eslint -c ../../eslint.config.js src test --max-warnings=0",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.typecheck.json"
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "test:spaces-live": "vitest run -c vitest.live.config.ts"
   },
   "dependencies": {
     "@atproto/oauth-client-node": "^0.5.4",
@@ -41,9 +42,17 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@atproto-labs/did-resolver": "0.4.0",
     "@atproto/crypto": "0.5.9",
+    "@atproto/dev-env": "0.7.29",
+    "@atproto/lex": "0.8.0",
+    "@atproto/lex-password-session": "0.3.9",
+    "@atproto/lex-space": "0.1.0",
+    "@atproto/syntax": "0.8.0",
     "@atproto/xrpc-server": "0.13.20",
+    "@did-plc/lib": "1.0.0",
     "@types/node": "^22.9.0",
+    "jose": "6.2.19",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.4"
