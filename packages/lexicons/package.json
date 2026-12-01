@@ -15,7 +15,10 @@
       "default": "./dist/authority.js"
     }
   },
-  "files": ["dist", "authority"],
+  "files": [
+    "dist",
+    "authority"
+  ],
   "scripts": {
     "generate": "lex build --lexicons ./lexicons --out ./src/lexicons --clear --index-file",
     "lint": "eslint -c ../../eslint.config.js 'src/*.ts' 'scripts/*.ts' --max-warnings=0",
@@ -36,7 +39,7 @@
   },
   "dependencies": {
     "@atproto/crypto": "^0.5.4",
-    "@atproto/lex": "^0.3.8",
+    "@atproto/lex": "^0.8.0",
     "@atproto/lex-resolver": "^0.2.10",
     "@atproto/repo": "^0.10.12",
     "@atproto/syntax": "^0.7.5"
