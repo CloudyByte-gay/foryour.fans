@@ -758,6 +758,8 @@ model AudienceSpace {
 
   status AudienceSpaceStatus @default(ACTIVE)
 
+  repoSyncs SpaceRepoSync[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -765,6 +767,65 @@ model AudienceSpace {
   @@index([creatorId])
   @@index([authorityDid])
   @@map("audience_spaces")
+}
+
+/// Spaces step 03c: the private sync worker's state for one repo in an
+/// audience space. Today only the authority's (the creator's own) repo is
+/// synced: creators are the only writers we accept. `rev` + `state` are the
+/// head of our verified copy (`SpaceReader.pullRepo`'s RepoHead: the commit
+/// revision and its LtHash state); null until the first successful pull.
+model SpaceRepoSync {
+  id String @id @default(uuid()) @db.Uuid
+
+  audienceSpaceId String        @db.Uuid
+  audienceSpace   AudienceSpace @relation(fields: [audienceSpaceId], references: [id], onDelete: Cascade)
+  repoDid         String
+
+  rev   String?
+  state Bytes?
+
+  /// "snapshot" | "changes" | "empty": how the last successful pull caught up.
+  lastPullType        String?
+  syncedAt            DateTime?
+  lastAttemptAt       DateTime?
+  lastError           String?
+  consecutiveFailures Int       @default(0)
+
+  records SpaceRecordCopy[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([audienceSpaceId, repoDid])
+  @@map("space_repo_syncs")
+}
+
+/// One record of a synced space repo, as of our verified copy. Supplies the
+/// CIDs `pullRepo` checks incremental operations against. `cid` null is a
+/// tombstone: deleted on the PDS, not yet applied to Post/MediaAsset.
+/// `appliedAt` null means pending: not yet applied (in-flight publishes and
+/// edits get a grace period before the worker acts). `pending` holds the few
+/// fields the applier needs from a live record until it is applied; it never
+/// holds plaintext (space records are ciphertext only).
+model SpaceRecordCopy {
+  id String @id @default(uuid()) @db.Uuid
+
+  repoSyncId String        @db.Uuid
+  repoSync   SpaceRepoSync @relation(fields: [repoSyncId], references: [id], onDelete: Cascade)
+
+  collection String
+  rkey       String
+  uri        String  @unique
+  cid        String?
+
+  observedAt DateTime
+  appliedAt  DateTime?
+  skipReason String?
+  pending    Json?
+
+  @@unique([repoSyncId, collection, rkey])
+  @@index([repoSyncId, appliedAt])
+  @@map("space_record_copies")
 }
 
 enum ContentKeyAudience {

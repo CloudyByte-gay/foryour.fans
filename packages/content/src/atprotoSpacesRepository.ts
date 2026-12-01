@@ -74,10 +74,11 @@ interface SpaceMediaWrite {
  * post) is reused; one already in a different space is refused. App object
  * storage still holds the plaintext and still serves fans today.
  *
- * Not built yet (later steps): the sync worker that indexes space records, rebuilding space posts in `rebuildFromPds` (it reads the
- * public repo only), and the creator re-consent that grants the `space:`
- * scope this needs. Disabled unless ATPROTO_SPACES_ENABLED, which production
- * refuses.
+ * `AudienceSpaceSyncer` (spaceSync.ts) reconciles these rows with the space
+ * afterwards; `rebuildFromPds` still reads the public repo only (run the
+ * worker with `--full` to rebuild space posts). Not built yet: the creator
+ * re-consent that grants the `space:` scope this needs. Disabled unless
+ * ATPROTO_SPACES_ENABLED, which production refuses.
  */
 export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepository {
   private readonly spaceStore: AudienceSpaceStore;

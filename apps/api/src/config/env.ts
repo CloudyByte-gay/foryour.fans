@@ -156,6 +156,16 @@ const envSchema = z
      * ATPROTO_SPACES_SUPPORTED_HOSTS are routed to a space.
      */
     ATPROTO_SPACES_CONTENT_ENABLED: booleanEnvFlag(false),
+    /**
+     * Spaces step 03c: the private sync worker (`pnpm start:space-sync`,
+     * src/spaceSync.ts). It only runs when ATPROTO_SPACES_CONTENT_ENABLED.
+     * - `ATPROTO_SPACES_SYNC_INTERVAL_SECONDS`: seconds between passes.
+     * - `ATPROTO_SPACES_SYNC_GRACE_SECONDS`: how long a record change waits
+     *   before it is applied, so the worker never races a publish or edit
+     *   that has written the PDS but not yet its row.
+     */
+    ATPROTO_SPACES_SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(30).default(300),
+    ATPROTO_SPACES_SYNC_GRACE_SECONDS: z.coerce.number().int().min(60).default(600),
 
     /**
      * Phase 15 (Production Hardening) — closes a gap `prompts/security-hardening.md`
