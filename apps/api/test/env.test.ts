@@ -166,4 +166,37 @@ describe("loadEnv atproto Spaces flags", () => {
       }),
     ).toThrow(/ATPROTO_SPACES_ENABLED must never be true with NODE_ENV=production/);
   });
+
+  describe("ATPROTO_SPACES_CONTENT_ENABLED", () => {
+    const SPACES = {
+      ATPROTO_SPACES_ENABLED: "true",
+      ATPROTO_SPACES_MANAGING_APP: "did:web:foryour.fans#foryour_fans_spaces",
+    };
+    const GATED = {
+      CREATOR_OWNED_PDS_ENABLED: "true",
+      CREATOR_OWNED_GATED_CONTENT_ENABLED: "true",
+      CONTENT_KEY_WRAP_SECRET: "test-wrap-secret",
+    };
+
+    it("is off by default", () => {
+      expect(loadEnv({ ...REQUIRED }).ATPROTO_SPACES_CONTENT_ENABLED).toBe(false);
+    });
+
+    it("requires ATPROTO_SPACES_ENABLED", () => {
+      expect(() => loadEnv({ ...REQUIRED, ...GATED, ATPROTO_SPACES_CONTENT_ENABLED: "true" })).toThrow(
+        /ATPROTO_SPACES_CONTENT_ENABLED requires ATPROTO_SPACES_ENABLED/,
+      );
+    });
+
+    it("requires the gated-content path", () => {
+      expect(() => loadEnv({ ...REQUIRED, ...SPACES, ATPROTO_SPACES_CONTENT_ENABLED: "true" })).toThrow(
+        /requires CREATOR_OWNED_GATED_CONTENT_ENABLED/,
+      );
+    });
+
+    it("loads with both prerequisites outside production", () => {
+      const env = loadEnv({ ...REQUIRED, ...SPACES, ...GATED, ATPROTO_SPACES_CONTENT_ENABLED: "true" });
+      expect(env.ATPROTO_SPACES_CONTENT_ENABLED).toBe(true);
+    });
+  });
 });

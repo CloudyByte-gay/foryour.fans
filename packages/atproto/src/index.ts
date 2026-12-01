@@ -7,3 +7,4 @@ export * from "./oauthClient.js";
 export * from "./profile.js";
 export * from "./records.js";
 export * from "./spaces.js";
+export * from "./spaceStore.js";

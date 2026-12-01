@@ -100,6 +100,22 @@
       }
     }
   },
+  "fans.foryour.audience": {
+    "$type": "com.atproto.lexicon.schema",
+    "lexicon": 1,
+    "id": "fans.foryour.audience",
+    "defs": {
+      "main": {
+        "type": "space",
+        "key": "tid",
+        "description": "A creator's subscriber audience: an atproto permissioned space on the creator's own PDS, managed by foryour.fans via a managedspace policy (com.atproto.managedspace.checkAccess decides who may read). Holds only gated content: fans.foryour.post records whose body is in `encryptedBody`, and fans.foryour.media records for encrypted media. Space membership never carries key material. See docs/spaces-implementation.md.",
+        "collections": [
+          "fans.foryour.post",
+          "fans.foryour.media"
+        ]
+      }
+    }
+  },
   "fans.foryour.embed.images": {
     "$type": "com.atproto.lexicon.schema",
     "lexicon": 1,

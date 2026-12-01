@@ -1,11 +1,13 @@
 import "dotenv/config";
 import {
+  createLexAudienceSpaceStore,
   createOAuthClient,
   createSigningKeyResolver,
   creatorSpacesScope,
   deleteRecord,
   fetchProfile,
   getRecord,
+  isSupportedSpacesHost,
   listRecords,
   putRecord,
   resolveHandle,
@@ -17,6 +19,7 @@ import {
 } from "@foryour-fans/atproto";
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
 import {
+  AtprotoSpacesContentRepository,
   CreatorOwnedContentRepository,
   LikeService,
   PrivateContentRepository,
@@ -106,9 +109,11 @@ const classifier = new PassthroughContentClassifier();
 // cache. Gated content only leaves Postgres when
 // CREATOR_OWNED_GATED_CONTENT_ENABLED is also set (see docs/creator-owned-pds.md
 // for why that stays off by default). ATPROTO_SPACES_ENABLED does not change
-// this selection: Spaces step 02 adds only the managing-app access endpoint
-// (routes/spaces.ts). AtprotoSpacesContentRepository stays an unwired stub
-// until step 03 (docs/spaces-implementation.md).
+// this selection on its own: Spaces step 02 adds only the managing-app access
+// endpoint (routes/spaces.ts). ATPROTO_SPACES_CONTENT_ENABLED (step 03, which
+// env.ts only allows on top of the gated path) swaps in
+// AtprotoSpacesContentRepository, which stores the opt-in cohort's gated
+// posts in their audience space (docs/spaces-implementation.md).
 const gatedEnabled = env.CREATOR_OWNED_GATED_CONTENT_ENABLED;
 const contentCrypto = gatedEnabled
   ? {
@@ -129,17 +134,29 @@ const resolveHandleToDid: ResolveHandleToDid = async (handle) => {
   }
 };
 
-const contentRepository: ContentRepository = env.CREATOR_OWNED_PDS_ENABLED
-  ? new CreatorOwnedContentRepository(prisma, {
-      publishAtRecord,
-      deleteAtRecord,
-      readAtRecord,
-      listAtRecords,
-      crypto: contentCrypto,
-      resolveHandleToDid,
-      config: { sourceApp: "foryour.fans", gatedContentEnabled: gatedEnabled },
+const creatorOwnedDeps = {
+  publishAtRecord,
+  deleteAtRecord,
+  readAtRecord,
+  listAtRecords,
+  crypto: contentCrypto,
+  resolveHandleToDid,
+  config: { sourceApp: "foryour.fans", gatedContentEnabled: gatedEnabled },
+};
+const spacesCreatorDids = new Set(env.ATPROTO_SPACES_CREATOR_DIDS);
+const contentRepository: ContentRepository = env.ATPROTO_SPACES_CONTENT_ENABLED
+  ? new AtprotoSpacesContentRepository(prisma, {
+      ...creatorOwnedDeps,
+      spaceStore: createLexAudienceSpaceStore((did) => oauthClient.restore(did)),
+      managingApp: env.ATPROTO_SPACES_MANAGING_APP!,
+      isSpacesCreator: ({ did, pdsUrl }) =>
+        spacesCreatorDids.has(did) &&
+        pdsUrl !== null &&
+        isSupportedSpacesHost(pdsUrl, env.ATPROTO_SPACES_SUPPORTED_HOSTS),
     })
-  : new PrivateContentRepository(prisma, publishAtRecord, deleteAtRecord);
+  : env.CREATOR_OWNED_PDS_ENABLED
+    ? new CreatorOwnedContentRepository(prisma, creatorOwnedDeps)
+    : new PrivateContentRepository(prisma, publishAtRecord, deleteAtRecord);
 
 const keyGrantService = gatedEnabled
   ? new KeyGrantService(prisma, (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!))
