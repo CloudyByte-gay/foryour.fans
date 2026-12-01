@@ -38,7 +38,9 @@ import {
 import { AtprotoSpacesContentRepository, LikeService, PrivateContentRepository } from "@foryour-fans/content";
 import { atLexicons } from "@foryour-fans/lexicons";
 import {
+  decryptBytes,
   decryptText,
+  encryptBytes,
   encryptText,
   FakeObjectStorage,
   fixedResultMediaProcessor,
@@ -317,6 +319,17 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
   let creatorId: string;
   let postId: string;
 
+  const storage = new FakeObjectStorage();
+
+  async function fanReader(session: PasswordSession) {
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId, status: "ACTIVE", audience: "SUBSCRIBERS" } });
+    return SpaceReader.openSpace(atLexicons.fans.foryour.audience, SpaceRef.parse(space.spaceUri), {
+      didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }),
+      delegationTokenProvider: delegationTokenProviderFor(session),
+      clientAttestationProvider: clientAttestationProviderFor(clientId, attestationSigner),
+    });
+  }
+
   async function fanRead(session: PasswordSession) {
     const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId, status: "ACTIVE", audience: "SUBSCRIBERS" } });
     const r = SpaceReader.openSpace(atLexicons.fans.foryour.audience, SpaceRef.parse(space.spaceUri), {
@@ -345,7 +358,7 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
       deleteAtRecord: fakeDeleteAtRecord().del,
       readAtRecord: fakeReadAtRecord,
       listAtRecords: async () => ({ records: [] }),
-      crypto: { generateContentKey, encryptText, wrapKey: (key) => wrapContentKey(key, WRAP_SECRET) },
+      crypto: { generateContentKey, encryptText, encryptBytes, wrapKey: (key) => wrapContentKey(key, WRAP_SECRET) },
       config: { sourceApp: "foryour.fans", gatedContentEnabled: true },
       spaceStore: createLexAudienceSpaceStore(async (did) => {
         if (did !== creatorDid) throw new Error(`no session for ${did}`);
@@ -353,6 +366,7 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
       }),
       managingApp,
       isSpacesCreator: () => true,
+      readMediaBytes: (key) => storage.getObjectBytes({ key }),
     });
   });
 
@@ -387,6 +401,54 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
 
   it("deleting the post removes it from the space", async () => {
     await repo.deletePost(postId, creatorId);
+    expect(await fanRead(fanSession)).toHaveLength(0);
+  });
+
+  it("stores attached media encrypted in the space, readable only through it", async () => {
+    const plain = Buffer.from("not-really-a-png but private bytes");
+    const storageKey = `live/${Date.now()}`;
+    storage.objects.set(storageKey, plain);
+    const asset = await prisma.mediaAsset.create({
+      data: { creatorId, storageKey, mimeType: "image/png", size: plain.length, status: "READY" },
+    });
+    const post = await repo.createPost({
+      creatorId,
+      visibility: "SUBSCRIBERS",
+      text: "with media",
+      media: [{ mediaAssetId: asset.id, sortOrder: 0 }],
+    });
+    const stored = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } });
+
+    // The subscriber sees the post and the media record, and the post links it.
+    const records = await fanRead(fanSession);
+    const postRec = records.find((r) => r.record.$type === "fans.foryour.post")!;
+    const mediaRec = records.find((r) => r.record.$type === "fans.foryour.media")!;
+    expect((postRec.record.media as Array<{ uri: string }>)[0]!.uri).toBe(stored.sourceUri);
+    const encryption = mediaRec.record.encryption as { algorithm: "AES-256-GCM"; keyRef: string; iv: string };
+    expect(encryption.keyRef).toBe(stored.sourceUri);
+
+    // ...fetches the blob through the space and decrypts it with the media key.
+    const blobRes = await (await fanReader(fanSession)).getBlob({ repo: creatorDid as `did:${string}:${string}`, cid: stored.pdsBlobCid! });
+    const ciphertext = Buffer.from(blobRes.body as Uint8Array);
+    expect(ciphertext.includes(plain)).toBe(false);
+    const key = await prisma.contentKey.findUniqueOrThrow({ where: { subjectUri: stored.sourceUri! } });
+    const decrypted = decryptBytes(
+      { algorithm: encryption.algorithm, iv: encryption.iv, ciphertext: ciphertext.toString("base64") },
+      unwrapContentKey(key.wrappedKey, WRAP_SECRET),
+    );
+    expect(decrypted.equals(plain)).toBe(true);
+
+    // The public blob endpoint refuses a blob only space records reference.
+    const pub = await fetch(`${net.pds.url}/xrpc/com.atproto.sync.getBlob?did=${creatorDid}&cid=${stored.pdsBlobCid}`);
+    expect(pub.status).toBe(400);
+    expect(((await pub.json()) as { error?: string }).error).toBe("BlobNotFound");
+
+    // A non-subscriber can't fetch it through the space either.
+    await expect(
+      (await fanReader(otherFanSession)).getBlob({ repo: creatorDid as `did:${string}:${string}`, cid: stored.pdsBlobCid! }),
+    ).rejects.toMatchObject({ error: "SpaceNotFound" });
+
+    await repo.deletePost(post.id, creatorId);
     expect(await fanRead(fanSession)).toHaveLength(0);
   });
 });

@@ -1,4 +1,4 @@
-import type { Post, PrismaClient } from "@foryour-fans/database";
+import type { Post, Prisma, PrismaClient } from "@foryour-fans/database";
 import { NSID } from "@foryour-fans/lexicons";
 import {
   AtRecordDeleteError,
@@ -90,6 +90,20 @@ export interface CreatorOwnedContentRepositoryDeps {
    */
   resolveHandleToDid?: ResolveHandleToDid;
   config: CreatorOwnedContentRepositoryConfig;
+}
+
+/** What a gated publish hands back to the create/update transaction. */
+export interface GatedPublishResult {
+  postUri: string;
+  postCid: string;
+  policyUri: string;
+  algorithm: string;
+  wrappedKey: string;
+  /**
+   * Extra rows to write in the same transaction as the post and its
+   * ContentKey (e.g. per-media keys). Subclass hook; unset here.
+   */
+  persist?: (tx: Prisma.TransactionClient, postId: string) => Promise<void>;
 }
 
 function atUri(did: string, collection: string, rkey: string): string {
@@ -275,6 +289,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
           accessPolicyUri: gated.policyUri,
         },
       });
+      await gated.persist?.(tx, created.id);
       return created;
     });
     return finish(post);
@@ -384,7 +399,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
     did: string,
     input: CreatePostInput,
     createdAt: Date,
-  ): Promise<{ postUri: string; postCid: string; policyUri: string; algorithm: string; wrappedKey: string }> {
+  ): Promise<GatedPublishResult> {
     const crypto = this.crypto!;
     const policyRkey = nextTid();
     const policyUri = atUri(did, NSID.accessPolicy, policyRkey);
@@ -585,9 +600,18 @@ export class CreatorOwnedContentRepository implements ContentRepository {
       return finish(updated);
     }
 
+    const attachments =
+      mediaRefs ??
+      (await this.prisma.postMedia.findMany({ where: { postId }, orderBy: { sortOrder: "asc" } }));
     const gated = await this.publishGatedPost(
       creator.did,
-      { creatorId, visibility: merged.visibility, minimumTierId: merged.minimumTierId ?? undefined, text: newText },
+      {
+        creatorId,
+        visibility: merged.visibility,
+        minimumTierId: merged.minimumTierId ?? undefined,
+        text: newText,
+        media: attachments.map((m) => ({ mediaAssetId: m.mediaAssetId, sortOrder: m.sortOrder })),
+      },
       now,
     );
     // `post` and its `ContentKey` in one transaction — see the same pattern
@@ -625,6 +649,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
           accessPolicyUri: gated.policyUri,
         },
       });
+      await gated.persist?.(tx, postId);
       return result;
     });
     return finish(updated);

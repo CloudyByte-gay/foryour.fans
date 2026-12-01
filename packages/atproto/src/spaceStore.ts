@@ -1,4 +1,4 @@
-import { XrpcResponseError, type AccountAgent } from "@atproto/lex";
+import { Client, XrpcResponseError, type AccountAgent } from "@atproto/lex";
 import { managedspace, SpaceClient } from "@atproto/lex-space";
 import { atLexicons } from "@foryour-fans/lexicons";
 import { audienceSpaceUri } from "./spaces.js";
@@ -28,6 +28,18 @@ export interface AudienceSpaceStore {
     params: { collection: string; rkey: string; record: Record<string, unknown> },
   ): Promise<{ uri: string; cid: string }>;
   deleteSpaceRecord(creatorDid: string, spaceUri: string, params: { collection: string; rkey: string }): Promise<void>;
+  /**
+   * Uploads bytes to the creator's PDS blob store (`com.atproto.repo.uploadBlob`).
+   * Spaces have no upload method of their own: a blob becomes part of a space
+   * by being referenced from a space record. PDS 0.6.1 serves a blob on the
+   * public `com.atproto.sync.getBlob` only when a *public* record references
+   * it (`record_blob`); space references are tracked separately
+   * (`space_record_blob`) and served only by `com.atproto.space.getBlob`
+   * after the access check. Callers upload ciphertext only regardless.
+   *
+   * `blob` is the lex BlobRef, opaque to callers: put it in a record as-is.
+   */
+  uploadBlob(creatorDid: string, bytes: Uint8Array, mimeType: string): Promise<{ blob: unknown; cid: string }>;
 }
 
 export class AudienceSpaceWriteError extends Error {
@@ -84,6 +96,19 @@ export function createLexAudienceSpaceStore(getAgent: (did: string) => Promise<A
         return { uri: res.body.uri, cid: res.body.cid };
       } catch (error) {
         throw new AudienceSpaceWriteError(`Failed to write ${collection} to the audience space.`, error);
+      }
+    },
+
+    async uploadBlob(creatorDid, bytes, mimeType) {
+      try {
+        const res = await new Client(await getAgent(creatorDid)).uploadBlob(bytes, { encoding: mimeType as `${string}/${string}` });
+        const blob = res.body.blob;
+        // A fresh upload always returns the typed form ({ $type: "blob", ref }),
+        // never the legacy { cid } form.
+        const cid = "ref" in blob ? blob.ref.toString() : blob.cid;
+        return { blob, cid };
+      } catch (error) {
+        throw new AudienceSpaceWriteError("Failed to upload a blob to the creator's PDS.", error);
       }
     },
 

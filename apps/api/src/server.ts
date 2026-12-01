@@ -27,6 +27,7 @@ import {
 } from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
 import {
+  encryptBytes,
   generateContentKey,
   encryptText,
   PassthroughMediaProcessor,
@@ -120,6 +121,7 @@ const contentCrypto = gatedEnabled
       generateContentKey,
       encryptText: (text: string, key: Buffer) => encryptText(text, key),
       wrapKey: (key: Buffer) => wrapContentKey(key, env.CONTENT_KEY_WRAP_SECRET!),
+      encryptBytes,
     }
   : null;
 
@@ -153,6 +155,8 @@ const contentRepository: ContentRepository = env.ATPROTO_SPACES_CONTENT_ENABLED
         spacesCreatorDids.has(did) &&
         pdsUrl !== null &&
         isSupportedSpacesHost(pdsUrl, env.ATPROTO_SPACES_SUPPORTED_HOSTS),
+      // objectStorage is declared below; only called at request time.
+      readMediaBytes: (key) => objectStorage.getObjectBytes({ key }),
     })
   : env.CREATOR_OWNED_PDS_ENABLED
     ? new CreatorOwnedContentRepository(prisma, creatorOwnedDeps)

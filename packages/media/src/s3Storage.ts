@@ -54,6 +54,19 @@ export class S3ObjectStorage implements ObjectStorage {
     return { downloadUrl, expiresAt: new Date(Date.now() + DOWNLOAD_URL_TTL_SECONDS * 1000) };
   }
 
+  /**
+   * The object's bytes, read server-side. Not part of `ObjectStorage`:
+   * only the Spaces media path (AtprotoSpacesContentRepository) needs it,
+   * to encrypt an asset before uploading it to the creator's PDS.
+   */
+  async getObjectBytes({ key }: { key: string }): Promise<Uint8Array> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (!res.Body) {
+      throw new Error(`Object ${key} has no body`);
+    }
+    return res.Body.transformToByteArray();
+  }
+
   async deleteObject({ key }: { key: string }): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }

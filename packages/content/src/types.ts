@@ -144,6 +144,8 @@ export interface ContentCrypto {
   encryptText(text: string, contentKey: Buffer): { algorithm: string; iv: string; ciphertext: string };
   /** Envelope-wrap for at-rest storage in `ContentKey.wrappedKey`. */
   wrapKey(contentKey: Buffer): string;
+  /** Media bytes. Needed only by the Spaces media path; ciphertext is base64 with the GCM tag appended. */
+  encryptBytes?(bytes: Uint8Array, contentKey: Buffer): { algorithm: string; iv: string; ciphertext: string };
 }
 
 /** Data for the creator portability / sync-status panel. */
