@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { cleanupUser, loginAndBecomeCreator, loginNewUser, prisma, redis } from "./helpers.js";
+import { cleanupUser, loginAndBecomeCreator, loginNewUser, prisma, redis, uniqueHandle } from "./helpers.js";
 
 afterAll(async () => {
   await prisma.$disconnect();
@@ -8,7 +8,7 @@ afterAll(async () => {
 
 describe("POST /creators/me/payout-account", () => {
   it("requires authentication", async () => {
-    const { app, did } = await loginNewUser("aaron2.test");
+    const { app, did } = await loginNewUser(uniqueHandle("aaron2"));
     const response = await app.inject({ method: "POST", url: "/creators/me/payout-account" });
     expect(response.statusCode).toBe(401);
     await app.close();
@@ -16,7 +16,7 @@ describe("POST /creators/me/payout-account", () => {
   });
 
   it("requires the caller to already be a creator", async () => {
-    const { app, did, sessionId, csrfToken } = await loginNewUser("bella2.test");
+    const { app, did, sessionId, csrfToken } = await loginNewUser(uniqueHandle("bella2"));
     const response = await app.inject({
       method: "POST",
       url: "/creators/me/payout-account",
@@ -29,7 +29,7 @@ describe("POST /creators/me/payout-account", () => {
   });
 
   it("requires the caller to be a verified creator", async () => {
-    const creator = await loginAndBecomeCreator("bree2.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("bree2"));
     const response = await creator.app.inject({
       method: "POST",
       url: "/creators/me/payout-account",
@@ -48,7 +48,7 @@ describe("POST /creators/me/payout-account", () => {
   });
 
   it("starts onboarding and returns an onboarding URL", async () => {
-    const creator = await loginAndBecomeCreator("cody2.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("cody2"));
     const creatorId = (await prisma.creator.findUniqueOrThrow({ where: { did: creator.did } })).id;
     await prisma.creator.update({ where: { id: creatorId }, data: { verificationStatus: "VERIFIED" } });
 
@@ -74,7 +74,7 @@ describe("POST /creators/me/payout-account", () => {
   });
 
   it("is idempotent: calling it twice doesn't create a second account", async () => {
-    const creator = await loginAndBecomeCreator("dana2.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("dana2"));
     const creatorId = (await prisma.creator.findUniqueOrThrow({ where: { did: creator.did } })).id;
     await prisma.creator.update({ where: { id: creatorId }, data: { verificationStatus: "VERIFIED" } });
 
@@ -106,7 +106,7 @@ describe("POST /creators/me/payout-account", () => {
 
 describe("GET /creators/me/payout-account/status", () => {
   it("requires authentication", async () => {
-    const { app, did } = await loginNewUser("erin2.test");
+    const { app, did } = await loginNewUser(uniqueHandle("erin2"));
     const response = await app.inject({ method: "GET", url: "/creators/me/payout-account/status" });
     expect(response.statusCode).toBe(401);
     await app.close();
@@ -114,7 +114,7 @@ describe("GET /creators/me/payout-account/status", () => {
   });
 
   it("returns 404 before onboarding has started", async () => {
-    const creator = await loginAndBecomeCreator("finn2.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("finn2"));
     const response = await creator.app.inject({
       method: "GET",
       url: "/creators/me/payout-account/status",
@@ -126,7 +126,7 @@ describe("GET /creators/me/payout-account/status", () => {
   });
 
   it("reflects the current status after onboarding started", async () => {
-    const creator = await loginAndBecomeCreator("gwen2.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("gwen2"));
     const creatorId = (await prisma.creator.findUniqueOrThrow({ where: { did: creator.did } })).id;
     await prisma.creator.update({ where: { id: creatorId }, data: { verificationStatus: "VERIFIED" } });
     await creator.app.inject({

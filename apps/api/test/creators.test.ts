@@ -13,7 +13,7 @@ import {
   fakePublishAtRecord,
   failingPublishAtRecord,
 } from "./fakes.js";
-import { cleanupUser as cleanup, env, loginNewUser, newDid, prisma, redis } from "./helpers.js";
+import { cleanupUser as cleanup, env, loginNewUser, newDid, prisma, redis, uniqueHandle } from "./helpers.js";
 
 afterAll(async () => {
   await prisma.$disconnect();
@@ -44,7 +44,7 @@ describe("POST /creators", () => {
   });
 
   it("requires a matching CSRF token", async () => {
-    const { app, did, sessionId } = await loginNewUser("alice.test");
+    const { app, did, sessionId } = await loginNewUser(uniqueHandle("alice"));
     const response = await app.inject({
       method: "POST",
       url: "/creators",
@@ -58,7 +58,7 @@ describe("POST /creators", () => {
   });
 
   it("creates a creator from an empty body, publishing the AT record before the DB row", async () => {
-    const { app, did, handle, sessionId, csrfToken, publishCalls } = await loginNewUser("bob.test", {
+    const { app, did, handle, sessionId, csrfToken, publishCalls } = await loginNewUser(uniqueHandle("bob"), {
       avatarUrl: "https://cdn.example/bob.png",
       bannerUrl: "https://cdn.example/bob-banner.png",
     });
@@ -93,7 +93,7 @@ describe("POST /creators", () => {
   });
 
   it("creates a creator with profile fields", async () => {
-    const { app, did, handle, sessionId, csrfToken, publishCalls } = await loginNewUser("bella.test");
+    const { app, did, handle, sessionId, csrfToken, publishCalls } = await loginNewUser(uniqueHandle("bella"));
 
     const response = await app.inject({
       method: "POST",
@@ -120,7 +120,7 @@ describe("POST /creators", () => {
   });
 
   it("rejects becoming a creator twice", async () => {
-    const { app, did, sessionId, csrfToken } = await loginNewUser("carol.test");
+    const { app, did, sessionId, csrfToken } = await loginNewUser(uniqueHandle("carol"));
 
     const first = await app.inject({
       method: "POST",
@@ -152,7 +152,7 @@ describe("POST /creators", () => {
       redis,
       prisma,
       oauthClient: createFakeOAuthClient(),
-      fetchProfile: fakeFetchProfile({ did, handle: "grace.test" }),
+      fetchProfile: fakeFetchProfile({ did, handle: uniqueHandle("grace") }),
       publishAtRecord: failingPublishAtRecord(),
       deleteAtRecord: fakeDeleteAtRecord().del,
       paymentProvider: new FakePaymentProvider(),
@@ -183,7 +183,7 @@ describe("POST /creators", () => {
 
 describe("GET /creators/me and PATCH /creators/me", () => {
   it("GET /creators/me is 404 before becoming a creator", async () => {
-    const { app, did, sessionId } = await loginNewUser("henry.test");
+    const { app, did, sessionId } = await loginNewUser(uniqueHandle("henry"));
     const response = await app.inject({ method: "GET", url: "/creators/me", cookies: { ff_session: sessionId } });
     expect(response.statusCode).toBe(404);
     await app.close();
@@ -191,7 +191,7 @@ describe("GET /creators/me and PATCH /creators/me", () => {
   });
 
   it("PATCH only updates the caller's own creator, never another user's", async () => {
-    const a = await loginNewUser("iris-a.test");
+    const a = await loginNewUser(uniqueHandle("iris-a"));
     await a.app.inject({
       method: "POST",
       url: "/creators",
@@ -200,7 +200,7 @@ describe("GET /creators/me and PATCH /creators/me", () => {
       payload: { displayName: "Iris A" },
     });
 
-    const b = await loginNewUser("iris-b.test");
+    const b = await loginNewUser(uniqueHandle("iris-b"));
     await b.app.inject({
       method: "POST",
       url: "/creators",
@@ -233,7 +233,7 @@ describe("GET /creators/me and PATCH /creators/me", () => {
   });
 
   it("an empty PATCH body does not touch the AT record", async () => {
-    const { app, did, sessionId, csrfToken, publishCalls } = await loginNewUser("jack.test");
+    const { app, did, sessionId, csrfToken, publishCalls } = await loginNewUser(uniqueHandle("jack"));
     await app.inject({
       method: "POST",
       url: "/creators",
@@ -258,7 +258,7 @@ describe("GET /creators/me and PATCH /creators/me", () => {
   });
 
   it("PATCH can set site-only image overrides without publishing the AT record", async () => {
-    const { app, did, handle, sessionId, csrfToken, publishCalls } = await loginNewUser("jill.test", {
+    const { app, did, handle, sessionId, csrfToken, publishCalls } = await loginNewUser(uniqueHandle("jill"), {
       avatarUrl: "https://cdn.example/jill-bsky.png",
       bannerUrl: "https://cdn.example/jill-bsky-banner.png",
     });
@@ -303,7 +303,7 @@ describe("GET /creators/me and PATCH /creators/me", () => {
   });
 
   it("a profile PATCH republishes the AT record", async () => {
-    const { app, did, sessionId, csrfToken, publishCalls } = await loginNewUser("kate.test");
+    const { app, did, sessionId, csrfToken, publishCalls } = await loginNewUser(uniqueHandle("kate"));
     await app.inject({
       method: "POST",
       url: "/creators",
@@ -330,7 +330,7 @@ describe("GET /creators/me and PATCH /creators/me", () => {
   });
 
   it("clears the website when PATCHed with an empty string", async () => {
-    const { app, did, sessionId, csrfToken, publishCalls } = await loginNewUser("nadia.test");
+    const { app, did, sessionId, csrfToken, publishCalls } = await loginNewUser(uniqueHandle("nadia"));
     await app.inject({
       method: "POST",
       url: "/creators",
@@ -363,7 +363,7 @@ describe("GET /creators/me and PATCH /creators/me", () => {
 
 describe("GET /creators/:identifier", () => {
   it("resolves by handle and by DID", async () => {
-    const { app, did, handle, sessionId, csrfToken } = await loginNewUser("liam.test");
+    const { app, did, handle, sessionId, csrfToken } = await loginNewUser(uniqueHandle("liam"));
     await app.inject({
       method: "POST",
       url: "/creators",
@@ -390,7 +390,7 @@ describe("GET /creators/:identifier", () => {
   });
 
   it("returns 404 for an unknown identifier", async () => {
-    const { app, did } = await loginNewUser("mia.test");
+    const { app, did } = await loginNewUser(uniqueHandle("mia"));
     const response = await app.inject({ method: "GET", url: "/creators/no-such-creator.test" });
     expect(response.statusCode).toBe(404);
     await app.close();
@@ -398,7 +398,7 @@ describe("GET /creators/:identifier", () => {
   });
 
   it("hides a suspended creator from public lookup", async () => {
-    const { app, did, handle, sessionId, csrfToken } = await loginNewUser("nora.test");
+    const { app, did, handle, sessionId, csrfToken } = await loginNewUser(uniqueHandle("nora"));
     await app.inject({
       method: "POST",
       url: "/creators",
@@ -416,7 +416,7 @@ describe("GET /creators/:identifier", () => {
   });
 
   it("301-redirects an old handle to the current one after a handle change", async () => {
-    const { app, did, handle: oldHandle, sessionId, csrfToken } = await loginNewUser("opal-old.test");
+    const { app, did, handle: oldHandle, sessionId, csrfToken } = await loginNewUser(uniqueHandle("opal-old"));
     await app.inject({
       method: "POST",
       url: "/creators",
@@ -428,7 +428,7 @@ describe("GET /creators/:identifier", () => {
     // Simulate the PDS reporting a new handle on the next login: the real
     // login-time sync path appends a CreatorHandleHistory row for the old
     // handle and overwrites User.handle.
-    const newHandle = "opal-new.test";
+    const newHandle = uniqueHandle("opal-new");
     await syncUserFromProfile(prisma, { did, handle: newHandle });
 
     const history = await prisma.creatorHandleHistory.findMany({ where: { did } });
@@ -453,12 +453,12 @@ describe("GET /creators/:identifier", () => {
   });
 
   it("does not record handle history for a non-creator, and a former non-creator handle 404s", async () => {
-    const { app, did } = await loginNewUser("pat-old.test");
+    const { app, did, handle: oldHandle } = await loginNewUser(uniqueHandle("pat-old"));
 
-    await syncUserFromProfile(prisma, { did, handle: "pat-new.test" });
+    await syncUserFromProfile(prisma, { did, handle: uniqueHandle("pat-new") });
     expect(await prisma.creatorHandleHistory.findMany({ where: { did } })).toHaveLength(0);
 
-    const stale = await app.inject({ method: "GET", url: "/creators/pat-old.test" });
+    const stale = await app.inject({ method: "GET", url: `/creators/${oldHandle}` });
     expect(stale.statusCode).toBe(404);
 
     await app.close();

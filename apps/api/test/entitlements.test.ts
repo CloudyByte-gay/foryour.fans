@@ -20,7 +20,7 @@ async function activateSubscription(subscriberApp: import("fastify").FastifyInst
 
 describe("canAccess", () => {
   it("a creator always has access to their own content, without a subscription", async () => {
-    const creator = await loginAndBecomeCreator("alice3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("alice3"));
     const result = await canAccess(prisma, { subscriberDid: creator.did, creatorDid: creator.did });
     expect(result).toBe(true);
     await creator.app.close();
@@ -28,7 +28,7 @@ describe("canAccess", () => {
   });
 
   it("a DID with no subscription has no access", async () => {
-    const creator = await loginAndBecomeCreator("bob3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("bob3"));
     const result = await canAccess(prisma, { subscriberDid: "did:plc:nobodyhome", creatorDid: creator.did });
     expect(result).toBe(false);
     await creator.app.close();
@@ -36,9 +36,9 @@ describe("canAccess", () => {
   });
 
   it("a PENDING (unconfirmed) subscription grants no access", async () => {
-    const creator = await loginAndBecomeCreator("carol3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("carol3"));
     const tierId = await createTierFor(creator);
-    const subscriber = await loginNewUser("dave3.test");
+    const subscriber = await loginNewUser(uniqueHandle("dave3"));
     await subscriber.app.inject({
       method: "POST",
       url: `/creators/${creator.handle}/subscribe`,
@@ -57,9 +57,9 @@ describe("canAccess", () => {
   });
 
   it("an ACTIVE subscription grants access with no requiredTierId", async () => {
-    const creator = await loginAndBecomeCreator("erin3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("erin3"));
     const tierId = await createTierFor(creator);
-    const subscriber = await loginNewUser("frank3.test");
+    const subscriber = await loginNewUser(uniqueHandle("frank3"));
     const subscribeResponse = await subscriber.app.inject({
       method: "POST",
       url: `/creators/${creator.handle}/subscribe`,
@@ -79,9 +79,9 @@ describe("canAccess", () => {
   });
 
   it("a PAST_DUE subscription grants no access", async () => {
-    const creator = await loginAndBecomeCreator("gwen3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("gwen3"));
     const tierId = await createTierFor(creator);
-    const subscriber = await loginNewUser("henry3.test");
+    const subscriber = await loginNewUser(uniqueHandle("henry3"));
     const subscribeResponse = await subscriber.app.inject({
       method: "POST",
       url: `/creators/${creator.handle}/subscribe`,
@@ -108,7 +108,7 @@ describe("canAccess", () => {
   });
 
   it("a higher-sortOrder tier grants access to a lower-sortOrder requirement, not vice versa", async () => {
-    const creator = await loginAndBecomeCreator("iris3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("iris3"));
     const bronzeId = await createTierFor(creator, { name: "Bronze", priceCents: 300 });
     const goldId = await createTierFor(creator, { name: "Gold", priceCents: 1000 });
     // sortOrder defaults to 0 for both unless specified — set explicitly via PATCH so the hierarchy is unambiguous.
@@ -127,7 +127,7 @@ describe("canAccess", () => {
       payload: { sortOrder: 2 },
     });
 
-    const subscriber = await loginNewUser("jack3.test");
+    const subscriber = await loginNewUser(uniqueHandle("jack3"));
     const subscribeResponse = await subscriber.app.inject({
       method: "POST",
       url: `/creators/${creator.handle}/subscribe`,
@@ -158,7 +158,7 @@ describe("canAccess", () => {
   });
 
   it("a lower-sortOrder tier does NOT grant access to a higher-sortOrder requirement", async () => {
-    const creator = await loginAndBecomeCreator("kate3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("kate3"));
     const bronzeId = await createTierFor(creator, { name: "Bronze", priceCents: 300 });
     const goldId = await createTierFor(creator, { name: "Gold", priceCents: 1000 });
     await creator.app.inject({
@@ -176,7 +176,7 @@ describe("canAccess", () => {
       payload: { sortOrder: 2 },
     });
 
-    const subscriber = await loginNewUser("liam3.test");
+    const subscriber = await loginNewUser(uniqueHandle("liam3"));
     const subscribeResponse = await subscriber.app.inject({
       method: "POST",
       url: `/creators/${creator.handle}/subscribe`,
@@ -200,9 +200,9 @@ describe("canAccess", () => {
   });
 
   it("a suspended creator's content is inaccessible even to an active subscriber", async () => {
-    const creator = await loginAndBecomeCreator("mona3.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("mona3"));
     const tierId = await createTierFor(creator);
-    const subscriber = await loginNewUser("noah3.test");
+    const subscriber = await loginNewUser(uniqueHandle("noah3"));
     const subscribeResponse = await subscriber.app.inject({
       method: "POST",
       url: `/creators/${creator.handle}/subscribe`,

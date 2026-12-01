@@ -3,7 +3,7 @@ import { FakePaymentProvider, FakePayoutProvider } from "@foryour-fans/subscript
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { createFakeOAuthClient, fakeContentRepository, fakeDeleteAtRecord, fakeFetchProfile, fakeMediaDeps, failingPublishAtRecord } from "./fakes.js";
-import { cleanupUser, env, loginAndBecomeCreator, loginNewUser, prisma, redis } from "./helpers.js";
+import { cleanupUser, env, loginAndBecomeCreator, loginNewUser, prisma, redis, uniqueHandle } from "./helpers.js";
 
 afterAll(async () => {
   await prisma.$disconnect();
@@ -12,7 +12,7 @@ afterAll(async () => {
 
 describe("POST /creators/me/tiers", () => {
   it("requires authentication", async () => {
-    const { app, did } = await loginNewUser("aaron.test");
+    const { app, did } = await loginNewUser(uniqueHandle("aaron"));
     const response = await app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -24,7 +24,7 @@ describe("POST /creators/me/tiers", () => {
   });
 
   it("requires the caller to already be a creator", async () => {
-    const { app, did, sessionId, csrfToken } = await loginNewUser("bella.test");
+    const { app, did, sessionId, csrfToken } = await loginNewUser(uniqueHandle("bella"));
     const response = await app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -38,7 +38,7 @@ describe("POST /creators/me/tiers", () => {
   });
 
   it("creates a tier, publishing a fans.foryour.tier AT record with a fresh rkey", async () => {
-    const creator = await loginAndBecomeCreator("cody.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("cody"));
     creator.publishCalls.length = 0;
 
     const response = await creator.app.inject({
@@ -72,7 +72,7 @@ describe("POST /creators/me/tiers", () => {
   });
 
   it("supports multiple tiers per creator", async () => {
-    const creator = await loginAndBecomeCreator("dana.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("dana"));
 
     const first = await creator.app.inject({
       method: "POST",
@@ -102,7 +102,7 @@ describe("POST /creators/me/tiers", () => {
   });
 
   it("rejects a zero or negative price", async () => {
-    const creator = await loginAndBecomeCreator("erin.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("erin"));
     const response = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -116,7 +116,7 @@ describe("POST /creators/me/tiers", () => {
   });
 
   it("rejects an invalid currency code", async () => {
-    const creator = await loginAndBecomeCreator("finn.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("finn"));
     const response = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -133,7 +133,7 @@ describe("POST /creators/me/tiers", () => {
     // Sessions are Redis-backed and independent of which app instance
     // serves the request, so a second app wired with a failing publisher
     // can reuse the same session cookies a normal login produced.
-    const creator = await loginAndBecomeCreator("gwen.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("gwen"));
     const creatorRow = await prisma.creator.findUniqueOrThrow({ where: { did: creator.did } });
 
     const failingApp = buildApp({
@@ -142,7 +142,7 @@ describe("POST /creators/me/tiers", () => {
       redis,
       prisma,
       oauthClient: createFakeOAuthClient(),
-      fetchProfile: fakeFetchProfile({ did: creator.did, handle: "gwen.test" }),
+      fetchProfile: fakeFetchProfile({ did: creator.did, handle: creator.handle }),
       publishAtRecord: failingPublishAtRecord(),
       deleteAtRecord: fakeDeleteAtRecord().del,
       paymentProvider: new FakePaymentProvider(),
@@ -172,7 +172,7 @@ describe("POST /creators/me/tiers", () => {
 
 describe("PATCH /creators/me/tiers/:tierId", () => {
   it("republishes the AT record under the SAME rkey", async () => {
-    const creator = await loginAndBecomeCreator("holly.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("holly"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -204,7 +204,7 @@ describe("PATCH /creators/me/tiers/:tierId", () => {
   });
 
   it("patches name + description + priceCents + currency together in one request", async () => {
-    const creator = await loginAndBecomeCreator("holly2.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("holly2"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -235,7 +235,7 @@ describe("PATCH /creators/me/tiers/:tierId", () => {
   });
 
   it("is a no-op (no AT publish) when the patch body has no fields", async () => {
-    const creator = await loginAndBecomeCreator("ivan.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("ivan"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -262,7 +262,7 @@ describe("PATCH /creators/me/tiers/:tierId", () => {
   });
 
   it("never lets one creator patch another creator's tier", async () => {
-    const a = await loginAndBecomeCreator("jill.test");
+    const a = await loginAndBecomeCreator(uniqueHandle("jill"));
     const aTier = await a.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -272,7 +272,7 @@ describe("PATCH /creators/me/tiers/:tierId", () => {
     });
     const aTierId = aTier.json().id as string;
 
-    const b = await loginAndBecomeCreator("kyle.test");
+    const b = await loginAndBecomeCreator(uniqueHandle("kyle"));
     const response = await b.app.inject({
       method: "PATCH",
       url: `/creators/me/tiers/${aTierId}`,
@@ -292,7 +292,7 @@ describe("PATCH /creators/me/tiers/:tierId", () => {
   });
 
   it("rejects an invalid price on update", async () => {
-    const creator = await loginAndBecomeCreator("liam2.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("liam2"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -318,7 +318,7 @@ describe("PATCH /creators/me/tiers/:tierId", () => {
 
 describe("DELETE /creators/me/tiers/:tierId", () => {
   it("deactivates the tier and deletes the AT record", async () => {
-    const creator = await loginAndBecomeCreator("mona.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("mona"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -350,7 +350,7 @@ describe("DELETE /creators/me/tiers/:tierId", () => {
   });
 
   it("is idempotent: deleting twice only calls deleteAtRecord once", async () => {
-    const creator = await loginAndBecomeCreator("nate.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("nate"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -382,7 +382,7 @@ describe("DELETE /creators/me/tiers/:tierId", () => {
   });
 
   it("never lets one creator delete another creator's tier", async () => {
-    const a = await loginAndBecomeCreator("olga.test");
+    const a = await loginAndBecomeCreator(uniqueHandle("olga"));
     const aTier = await a.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -392,7 +392,7 @@ describe("DELETE /creators/me/tiers/:tierId", () => {
     });
     const aTierId = aTier.json().id as string;
 
-    const b = await loginAndBecomeCreator("pete.test");
+    const b = await loginAndBecomeCreator(uniqueHandle("pete"));
     const response = await b.app.inject({
       method: "DELETE",
       url: `/creators/me/tiers/${aTierId}`,
@@ -413,7 +413,7 @@ describe("DELETE /creators/me/tiers/:tierId", () => {
 
 describe("GET /creators/me/tiers", () => {
   it("requires authentication", async () => {
-    const { app, did } = await loginNewUser("gina.test");
+    const { app, did } = await loginNewUser(uniqueHandle("gina"));
     const response = await app.inject({ method: "GET", url: "/creators/me/tiers" });
     expect(response.statusCode).toBe(401);
     await app.close();
@@ -421,7 +421,7 @@ describe("GET /creators/me/tiers", () => {
   });
 
   it("returns 404 when the caller is not a creator", async () => {
-    const { app, did, sessionId } = await loginNewUser("hank.test");
+    const { app, did, sessionId } = await loginNewUser(uniqueHandle("hank"));
     const response = await app.inject({
       method: "GET",
       url: "/creators/me/tiers",
@@ -433,7 +433,7 @@ describe("GET /creators/me/tiers", () => {
   });
 
   it("lists the caller's tiers — active AND inactive — ordered by sortOrder, with isActive exposed", async () => {
-    const creator = await loginAndBecomeCreator("ida.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("ida"));
     const post = (payload: Record<string, unknown>) =>
       creator.app.inject({
         method: "POST",
@@ -473,7 +473,7 @@ describe("GET /creators/me/tiers", () => {
 
 describe("POST /creators/me/tiers/:tierId/reactivate", () => {
   it("re-publishes the AT record under the same rkey and flips isActive back on", async () => {
-    const creator = await loginAndBecomeCreator("jena.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("jena"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -517,7 +517,7 @@ describe("POST /creators/me/tiers/:tierId/reactivate", () => {
   });
 
   it("is a no-op (no AT publish) when the tier is already active", async () => {
-    const creator = await loginAndBecomeCreator("kara.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("kara"));
     const created = await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -544,7 +544,7 @@ describe("POST /creators/me/tiers/:tierId/reactivate", () => {
   });
 
   it("never lets one creator reactivate another creator's tier", async () => {
-    const a = await loginAndBecomeCreator("lena.test");
+    const a = await loginAndBecomeCreator(uniqueHandle("lena"));
     const aTier = await a.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -560,7 +560,7 @@ describe("POST /creators/me/tiers/:tierId/reactivate", () => {
       headers: { "x-csrf-token": a.csrfToken },
     });
 
-    const b = await loginAndBecomeCreator("marv.test");
+    const b = await loginAndBecomeCreator(uniqueHandle("marv"));
     const response = await b.app.inject({
       method: "POST",
       url: `/creators/me/tiers/${aTierId}/reactivate`,
@@ -581,7 +581,7 @@ describe("POST /creators/me/tiers/:tierId/reactivate", () => {
 
 describe("GET /creators/:identifier/tiers", () => {
   it("lists only active tiers, sorted by sortOrder, and hides internal fields", async () => {
-    const creator = await loginAndBecomeCreator("quinn.test");
+    const creator = await loginAndBecomeCreator(uniqueHandle("quinn"));
     await creator.app.inject({
       method: "POST",
       url: "/creators/me/tiers",
@@ -625,7 +625,7 @@ describe("GET /creators/:identifier/tiers", () => {
   });
 
   it("returns 404 for an unknown creator", async () => {
-    const { app, did } = await loginNewUser("rosa.test");
+    const { app, did } = await loginNewUser(uniqueHandle("rosa"));
     const response = await app.inject({ method: "GET", url: "/creators/no-such-creator-xyz/tiers" });
     expect(response.statusCode).toBe(404);
     await app.close();
