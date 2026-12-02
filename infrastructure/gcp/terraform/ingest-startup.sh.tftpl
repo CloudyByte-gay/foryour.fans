@@ -11,6 +11,12 @@ REGION="${region}"
 API_IMAGE="${api_image}"
 
 # Auth Docker to Artifact Registry (docker-credential-gcr ships on COS).
+# Current COS images mount /root read-only, so `configure-docker` can't write
+# ~/.docker; keep the Docker client config on the writable stateful
+# partition instead. Every docker command below reads DOCKER_CONFIG.
+export HOME=/var/lib/ffans-startup
+export DOCKER_CONFIG="$HOME/.docker"
+mkdir -p "$DOCKER_CONFIG"
 docker-credential-gcr configure-docker --registries="$REGION-docker.pkg.dev"
 
 # Read a Secret Manager secret using the VM's own service-account token from
