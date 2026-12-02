@@ -2,7 +2,7 @@ import { Lock } from "lucide-react";
 import Link from "next/link";
 import { Badge, Card, CardContent } from "@/components/ui";
 import { relativeTime } from "@/lib/format";
-import { bskyAppUrl, isLocked, postBadges, type FeedPost } from "@/lib/post";
+import { BODY_UNAVAILABLE_TEXT, bskyAppUrl, isLocked, postBadges, type FeedPost } from "@/lib/post";
 import { MediaThumb } from "@/components/media/MediaThumb";
 import { LikeButton } from "@/components/post/LikeButton";
 
@@ -58,6 +58,9 @@ export function PostCard({
           </p>
         ) : (
           <>
+            {post.bodyUnavailable ? (
+              <p className="text-sm italic text-muted">{BODY_UNAVAILABLE_TEXT}</p>
+            ) : (
             <p className="whitespace-pre-line text-sm leading-relaxed">
               {href ? (
                 <Link href={href} className="hover:underline">
@@ -67,6 +70,7 @@ export function PostCard({
                 post.text
               )}
             </p>
+            )}
             {post.media.length > 0 && <MediaThumb media={post.media} />}
           </>
         )}

@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import type {
-  AudienceSpace,
-  ContentKeyAudience,
-  Creator,
-  MediaAsset,
-  Post,
-  PrismaClient,
-  SpacesCreatorMigration,
-  SpacesMigrationItem,
+import {
+  Prisma,
+  type AudienceSpace,
+  type ContentKeyAudience,
+  type Creator,
+  type MediaAsset,
+  type Post,
+  type PrismaClient,
+  type SpacesCreatorMigration,
+  type SpacesMigrationItem,
 } from "@foryour-fans/database";
 import { NSID } from "@foryour-fans/lexicons";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@foryour-fans/atproto";
 import { MAX_SPACE_MEDIA_PLAINTEXT_BYTES } from "./atprotoSpacesRepository.js";
 import { ensureAudienceSpace } from "./audienceSpaces.js";
+import { spaceBodyCacheOf, toSpaceBodyCacheJson } from "./spaceBodies.js";
 import type { ContentCrypto } from "./types.js";
 
 /**
@@ -508,6 +510,9 @@ export class SpacesMigrator {
               accessPolicyUri: space.spaceUri,
               isAuthoritative: false,
               indexedAt: now,
+              spaceBodyCache: toSpaceBodyCacheJson(
+                spaceBodyCacheOf(item.encryptedBody as { algorithm?: unknown; iv?: unknown; ciphertext?: unknown }, item.targetCid!),
+              ),
             },
           });
           posts++;
@@ -783,6 +788,7 @@ export class SpacesMigrator {
               accessPolicyUri: p.snapshot?.accessPolicyUri ?? null,
               isAuthoritative: true,
               indexedAt: p.snapshot?.indexedAt ? new Date(p.snapshot.indexedAt) : null,
+              spaceBodyCache: Prisma.DbNull,
             },
           });
         }
@@ -1192,6 +1198,7 @@ export class SpacesMigrator {
         targetCid: result.cid,
         writtenHash: stale ? null : hash,
         contentHash: sha256(before.text),
+        encryptedBody: { algorithm: enc.algorithm, iv: enc.iv, ciphertext: enc.ciphertext },
         writtenAt: this.now(),
         lastError: stale ? "source changed during copy" : null,
       },
@@ -1378,6 +1385,9 @@ export class SpacesMigrator {
     }
     const body = v.encryptedBody as { algorithm?: string; keyRef?: string; iv?: string; ciphertext?: string } | undefined;
     if (body?.keyRef !== item.targetUri) return "key-ref";
+    // The ciphertext cutover will cache for serving must be what the space holds.
+    const written = item.encryptedBody as { iv?: string; ciphertext?: string } | null;
+    if (!written || written.iv !== body.iv || written.ciphertext !== body.ciphertext) return "body-cache";
     if (v.visibility !== (audience === "TIER" ? "tier" : "subscribers")) return "fields";
     if (v.createdAt !== post.createdAt.toISOString()) return "fields";
     const refs = Array.isArray(v.media) ? (v.media as Array<{ uri?: string; cid?: string }>) : [];
@@ -1415,6 +1425,7 @@ const RESET_TARGET = {
   wrappedKey: null,
   writtenHash: null,
   contentHash: null,
+  encryptedBody: Prisma.DbNull,
   writtenAt: null,
   verifiedAt: null,
 } as const;

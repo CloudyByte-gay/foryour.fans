@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { fetchApi } from "@/lib/serverApi";
-import type { OwnPost, PostView, TierOption } from "@/lib/post";
+import { BODY_UNAVAILABLE_TEXT, type OwnPost, type PostView, type TierOption } from "@/lib/post";
 import { PostComposer } from "../../PostComposer";
 
 export const metadata: Metadata = { title: "Edit post" };
@@ -36,6 +36,19 @@ export default async function EditPostPage({ params }: { params: Promise<{ id: s
   // means it isn't yours — 404 rather than leak that it exists.
   if (post.locked || post.creator.did !== session.user?.did) {
     notFound();
+  }
+
+  // Editing starts from the current text. If the body couldn't be read, the
+  // composer would start empty and saving would overwrite the real post.
+  if (post.bodyUnavailable) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-10">
+        <h1 className="text-xl font-semibold">Edit post</h1>
+        <p className="mt-3 text-sm text-muted">
+          {BODY_UNAVAILABLE_TEXT} You can edit it once it loads again.
+        </p>
+      </div>
+    );
   }
 
   const tiers = tiersRes.ok ? ((await tiersRes.json()) as TierOption[]) : [];

@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { BODY_UNAVAILABLE_TEXT } from "@/lib/post";
 import { RecentPostsList } from "./RecentPostsList";
 
 describe("RecentPostsList", () => {
@@ -36,5 +37,15 @@ describe("RecentPostsList", () => {
       />,
     );
     expect(screen.getByText(/x{140}…/)).toBeInTheDocument();
+  });
+
+  it("marks a space post whose body couldn't be read", () => {
+    render(
+      <RecentPostsList
+        posts={[{ id: "p1", visibility: "SUBSCRIBERS", text: "", bodyUnavailable: true, mediaCount: 0, createdAt: new Date().toISOString() }]}
+        pageAddress="ada.test"
+      />,
+    );
+    expect(screen.getByText(BODY_UNAVAILABLE_TEXT)).toBeInTheDocument();
   });
 });

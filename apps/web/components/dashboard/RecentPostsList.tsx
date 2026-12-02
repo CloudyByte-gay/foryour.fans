@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ImageIcon, PenSquare } from "lucide-react";
 import { Badge, Button, EmptyState } from "@/components/ui";
 import { relativeTime } from "@/lib/format";
-import { POST_VISIBILITY_META, type PostVisibility } from "@/lib/post";
+import { BODY_UNAVAILABLE_TEXT, POST_VISIBILITY_META, type PostVisibility } from "@/lib/post";
 import type { DashboardRecentPost } from "@/lib/dashboard";
 
 function excerpt(text: string, max = 140): string {
@@ -42,7 +42,11 @@ export function RecentPostsList({ posts, pageAddress }: { posts: DashboardRecent
                   </span>
                 )}
               </div>
-              <p className="mt-1 truncate text-sm">{excerpt(post.text)}</p>
+              {post.bodyUnavailable ? (
+                <p className="mt-1 truncate text-sm italic text-muted">{BODY_UNAVAILABLE_TEXT}</p>
+              ) : (
+                <p className="mt-1 truncate text-sm">{excerpt(post.text)}</p>
+              )}
             </div>
             <Link
               href={`/c/${pageAddress}/post/${post.id}`}
