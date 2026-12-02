@@ -40,3 +40,5 @@ export {
   writePostMedia,
 } from "./media.js";
 export type { IncludedPostMediaRow, PostMediaInput, PostMediaRef } from "./media.js";
+export { AudienceSpaceSyncer, SpaceSyncConflictError } from "./spaceSync.js";
+export type { AudienceSpaceSyncerDeps, SpaceSyncResult } from "./spaceSync.js";

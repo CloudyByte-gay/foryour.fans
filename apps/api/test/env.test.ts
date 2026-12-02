@@ -199,4 +199,21 @@ describe("loadEnv atproto Spaces flags", () => {
       expect(env.ATPROTO_SPACES_CONTENT_ENABLED).toBe(true);
     });
   });
+
+  describe("space sync worker timing", () => {
+    it("defaults to a 5-minute interval and a 10-minute grace period", () => {
+      const env = loadEnv({ ...REQUIRED });
+      expect(env.ATPROTO_SPACES_SYNC_INTERVAL_SECONDS).toBe(300);
+      expect(env.ATPROTO_SPACES_SYNC_GRACE_SECONDS).toBe(600);
+    });
+
+    it("refuses an interval under 30 s or a grace period under 60 s", () => {
+      expect(() => loadEnv({ ...REQUIRED, ATPROTO_SPACES_SYNC_INTERVAL_SECONDS: "5" })).toThrow(
+        /ATPROTO_SPACES_SYNC_INTERVAL_SECONDS/,
+      );
+      expect(() => loadEnv({ ...REQUIRED, ATPROTO_SPACES_SYNC_GRACE_SECONDS: "0" })).toThrow(
+        /ATPROTO_SPACES_SYNC_GRACE_SECONDS/,
+      );
+    });
+  });
 });

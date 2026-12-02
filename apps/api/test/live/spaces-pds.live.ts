@@ -32,10 +32,16 @@ import * as plc from "@did-plc/lib";
 import {
   AUDIENCE_SPACE_TYPE,
   createLexAudienceSpaceStore,
+  createLexSpaceRepoPuller,
   createSigningKeyResolver,
   parseSpaceRef,
 } from "@foryour-fans/atproto";
-import { AtprotoSpacesContentRepository, LikeService, PrivateContentRepository } from "@foryour-fans/content";
+import {
+  AtprotoSpacesContentRepository,
+  AudienceSpaceSyncer,
+  LikeService,
+  PrivateContentRepository,
+} from "@foryour-fans/content";
 import { atLexicons } from "@foryour-fans/lexicons";
 import {
   decryptBytes,
@@ -450,5 +456,49 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
 
     await repo.deletePost(post.id, creatorId);
     expect(await fanRead(fanSession)).toHaveLength(0);
+  });
+
+  it("the sync worker pulls a verified copy, then follows an outside delete incrementally", async () => {
+    const asCreator = async (did: string) => {
+      if (did !== creatorDid) throw new Error(`no session for ${did}`);
+      return creatorSession;
+    };
+    const syncer = new AudienceSpaceSyncer(prisma, {
+      puller: createLexSpaceRepoPuller({
+        getAgent: asCreator,
+        didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }),
+      }),
+      graceMs: 0,
+    });
+    const post = await repo.createPost({ creatorId, visibility: "SUBSCRIBERS", text: "synced" });
+    const row = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
+    const sync = async () => {
+      const results = await syncer.syncAll({ creatorDids: [creatorDid] });
+      expect(results).toHaveLength(1);
+      return results[0]!;
+    };
+
+    // First pull: a full snapshot, verified against the repo's commit.
+    expect(await sync()).toMatchObject({ ok: true, pullType: "snapshot", skipped: 0 });
+    const state = await prisma.spaceRepoSync.findFirstOrThrow({ where: { audienceSpace: { creatorId, status: "ACTIVE" } } });
+    expect(state.rev).toBeTruthy();
+    expect(state.state?.length).toBeGreaterThan(0);
+    const copy = await prisma.spaceRecordCopy.findUniqueOrThrow({ where: { uri: row.sourceUri! } });
+    expect(copy.cid).toBe(row.sourceCid);
+
+    // Second pull: incremental from our head, nothing new.
+    expect(await sync()).toMatchObject({ ok: true, pullType: "changes", applied: 0 });
+
+    // Another client deletes the record: the incremental pull sees it and the
+    // worker soft-deletes the row and drops its key.
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId, status: "ACTIVE" } });
+    await createLexAudienceSpaceStore(asCreator).deleteSpaceRecord(creatorDid, space.spaceUri, {
+      collection: "fans.foryour.post",
+      rkey: row.sourceUri!.split("/").pop()!,
+    });
+    expect(await sync()).toMatchObject({ ok: true, pullType: "changes", applied: 1 });
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).deletedAt).not.toBeNull();
+    expect(await prisma.contentKey.count({ where: { subjectUri: row.sourceUri! } })).toBe(0);
+    expect(await prisma.spaceRecordCopy.count({ where: { uri: row.sourceUri! } })).toBe(0);
   });
 });

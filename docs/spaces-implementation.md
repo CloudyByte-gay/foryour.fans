@@ -1,8 +1,9 @@
 # Spaces implementation (steps 02–03)
 
 Written **2026-12-01**. Status: **built, disabled by default, refused in production.**
-Step 03 can store new gated text posts in a space behind a second flag; no
-existing content was migrated. Read with
+Step 03 can store new gated text posts and their media in a space behind a
+second flag, and a separate sync worker reconciles our index with those
+spaces; no existing content was migrated. Read with
 [the readiness review](./spaces-production-readiness.md) and
 [the design](./atproto-spaces.md).
 
@@ -250,10 +251,47 @@ Attachments on a cohort creator's gated post go into the same space as the post:
 
 Evidence: 7 more unit tests (16 in `atprotoSpacesRepository.test.ts`) and one more live check (13/13 against PDS 0.6.1).
 
+### Sync worker (step 03c)
+
+A separate process, like the Jetstream ingester: `pnpm --filter @foryour-fans/api start:space-sync`
+(`dev:space-sync` in development; `--once` for one pass, `--full` to rebuild).
+It exits at once unless `ATPROTO_SPACES_CONTENT_ENABLED`.
+
+| Piece | Where | What it does |
+|---|---|---|
+| Puller | `packages/atproto/src/spacePuller.ts` | `SpaceRepoPuller` and `createLexSpaceRepoPuller`, over `SpaceReader.pullRepo` |
+| Syncer | `packages/content/src/spaceSync.ts` | `AudienceSpaceSyncer`: stores the pull, applies changes to `Post` and `MediaAsset` |
+| State | `SpaceRepoSync`, `SpaceRecordCopy` (migration `20261201230000_space_sync`) | Per space repo: head (`rev` + LtHash `state`), health. Per record: CID, tombstone, pending/applied |
+| Entrypoint | `apps/api/src/spaceSync.ts` | Polls every `ATPROTO_SPACES_SYNC_INTERVAL_SECONDS` (300). Cohort creators on supported hosts only. Safe fetch (`@atproto-labs/fetch-node`, private and loopback addresses refused) |
+
+**How a pass works**, for each ACTIVE audience space:
+1. Read the creator's own repo in the space with the creator's OAuth session. The creator is the authority, so the PDS admits it without calling our `checkAccess`.
+2. Pull with `pullRepo`. With a stored head it is incremental: every op is checked against the CIDs in `SpaceRecordCopy`, and the result against the repo's commit. With no head, or if the incremental pull fails, it is a full verified snapshot. An `empty` answer drops our copy.
+3. In one transaction, store the new head and the record changes. The head update is guarded by the old `rev`, so a second worker that lost the race gives up its pass.
+4. Apply each change once it is older than `ATPROTO_SPACES_SYNC_GRACE_SECONDS` (600). Publishing writes the PDS before the row, and an edit deletes the old record before moving the row, so acting sooner would race them.
+
+**What a change does:**
+| Change | Effect |
+|---|---|
+| Post record deleted, row still points at it | Row soft-deleted, its `ContentKey` dropped |
+| Post record deleted after an edit or our own delete | Nothing (the row has moved on or is already deleted) |
+| Media record deleted | Asset's `sourceUri`, `sourceCid`, `pdsBlobCid`, `encrypted` cleared; its key dropped |
+| Record CID changed | `sourceCid` follows it |
+| Post record with no row, key still held | Row recreated (visibility and tier from the space, media relinked) |
+| Post record with no row and no key | Skipped (`no-content-key`): the key lives only in our database, so it can't be read |
+| Media record with no asset | Skipped (`no-local-asset`): plaintext is keyed by a row we don't have |
+| Unknown collection | Skipped (`unknown-collection`) |
+
+A pull that throws changes nothing and counts a failure (`consecutiveFailures`, `lastError`). Transient failures never imply deletion. `--full` discards the heads and re-applies every record. That is the rebuild path for space posts; `rebuildFromPds` still reads only the public repo.
+
+Evidence: 12 unit tests (`spaceSync.test.ts`, a fake puller that diffs through `lookup` like the real one) and one more live check (14/14 against PDS 0.6.1). The live check covers the first pull as a verified snapshot, an incremental pull from the stored head, and a delete by another client applied incrementally.
+
 ### Not done in step 03 yet
 
-- The sync worker that indexes space records (next).
-- `rebuildFromPds` reads only the public repo, so it does not rebuild space posts.
+- **The worker shares creator OAuth sessions with the API, and token refresh only has an in-process lock** (`requestLocalLock`). Two processes refreshing the same session at once can invalidate it. A distributed lock (e.g. Redis) is needed before running the worker against real creators.
+- Polling only: no `notifySpaceUpdate` registration, so freshness is the poll interval.
+- Only the creator's repo is synced. Fans never write into the space today.
+- `SpaceNotFound` or a deleted space is logged as a failed pull, not handled (lifecycle, below).
 - The creator `space:` scope is only declared; a real creator session will get
   403 from the PDS until the re-consent flow (step 05) grants it. The live
   test uses a password session, which has full access.
@@ -274,5 +312,5 @@ Evidence: 7 more unit tests (16 in `atprotoSpacesRepository.test.ts`) and one mo
   relies on the ≤10 min credential lifetime.
 - **SSRF.** DID resolution uses `@atproto/identity` defaults and only for
   cohort creators with mapped spaces. A `did:web` creator in the cohort could
-  still point us at an internal host. Add a safe fetch (e.g.
-  `@atproto-labs/fetch-node`) when step 03 adds the lex-space reader.
+  still point us at an internal host. The step 03c sync worker's reader uses
+  `safeFetchWrap`; the `checkAccess` signing-key resolver still does not.

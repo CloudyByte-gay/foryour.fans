@@ -29,6 +29,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@atproto-labs/fetch-node':
+        specifier: 0.5.0
+        version: 0.5.0
       '@atproto/oauth-client-node':
         specifier: ^0.5.4
         version: 0.5.4
