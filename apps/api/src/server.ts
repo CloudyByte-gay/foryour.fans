@@ -16,6 +16,7 @@ import {
   type PublishAtRecord,
   type ReadAtRecord,
   type ResolveHandleToDid,
+  OAUTH_REFRESH_LOCK_PREFIX,
 } from "@foryour-fans/atproto";
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
 import {
@@ -36,7 +37,7 @@ import {
   wrapContentKey,
 } from "@foryour-fans/media";
 import { PassthroughContentClassifier } from "@foryour-fans/moderation";
-import { getRedisClient } from "@foryour-fans/shared";
+import { createRedisRequestLock, getRedisClient } from "@foryour-fans/shared";
 import { FakePaymentProvider, FakePayoutProvider, KeyGrantService } from "@foryour-fans/subscriptions";
 import { buildApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
@@ -56,6 +57,7 @@ const oauthClient = await createOAuthClient({
   },
   stateStore: createRedisStateStore(redis),
   sessionStore: createPrismaSessionStore(prisma),
+  requestLock: createRedisRequestLock(redis, { keyPrefix: OAUTH_REFRESH_LOCK_PREFIX }),
 });
 
 const publishAtRecord: PublishAtRecord = async (did, params) => {
