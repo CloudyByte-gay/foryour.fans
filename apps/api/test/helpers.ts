@@ -1,6 +1,6 @@
 import { completeFakeLogin } from "./fakes.js";
 import { randomUUID } from "node:crypto";
-import { LikeService, PrivateContentRepository, type ContentRepository } from "@foryour-fans/content";
+import { LikeService, PrivateContentRepository, type ContentRepository, type SpacePostBodies } from "@foryour-fans/content";
 import { getPrismaClient, type PrismaClient } from "@foryour-fans/database";
 import { FakeObjectStorage, fixedResultMediaProcessor, type MediaProcessor, type ObjectStorage } from "@foryour-fans/media";
 import { PassthroughContentClassifier } from "@foryour-fans/moderation";
@@ -140,6 +140,8 @@ export interface LoginOverrides {
   contentRepository?: ContentRepository;
   /** Creator-owned-PDS tests: enables POST /content-keys/grant. */
   keyGrantService?: KeyGrantService;
+  /** Spaces step 05 tests: decrypts space post bodies for entitled viewers. */
+  spacePostBodies?: SpacePostBodies;
   /** AT-backed likes tests: turn on the dual-publish path (default off = Phase 12 Postgres-only). */
   creatorOwnedLikes?: boolean;
 }
@@ -180,6 +182,7 @@ export async function loginNewUser(handle: string, overrides: LoginOverrides = {
     objectStorage,
     mediaProcessor,
     keyGrantService: overrides.keyGrantService,
+    spacePostBodies: overrides.spacePostBodies,
     classifier: new PassthroughContentClassifier(),
   });
 

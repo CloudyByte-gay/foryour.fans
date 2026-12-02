@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { PostCard } from "./PostCard";
-import type { FullPost, LockedPost } from "@/lib/post";
+import { BODY_UNAVAILABLE_TEXT, type FullPost, type LockedPost } from "@/lib/post";
 
 function full(over: Partial<FullPost> = {}): FullPost {
   return {
@@ -47,6 +47,15 @@ describe("PostCard", () => {
 
     rerender(<PostCard post={gated} viewerIsOwner />);
     expect(screen.queryByText("Subscribed")).not.toBeInTheDocument();
+  });
+
+  it("says a space post's body can't be shown right now instead of rendering it blank", () => {
+    render(
+      <PostCard
+        post={full({ visibility: "SUBSCRIBERS", text: "", bodyUnavailable: true, bskyAtUri: null, sourceCollections: ["fans.foryour.post"] })}
+      />,
+    );
+    expect(screen.getByText(BODY_UNAVAILABLE_TEXT)).toBeInTheDocument();
   });
 
   it("a locked stub shows no body", () => {

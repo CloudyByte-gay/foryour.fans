@@ -16,6 +16,9 @@ import { FakeBlobReader, FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js"
 import { AudienceSpaceSyncer } from "./spaceSync.js";
 import { SpacesMigrator, type MigrationCrypto } from "./spacesMigration.js";
 import { isSpacesMigrationFenceError, spacesRoutingFor } from "./spacesRouting.js";
+import { SpacePostBodies } from "./spaceBodies.js";
+import type { PostRecord } from "./types.js";
+
 
 const prisma: PrismaClient = getPrismaClient();
 const WRAP = "spaces-cutover-test-wrap-secret";
@@ -30,6 +33,14 @@ const crypto: MigrationCrypto = {
   decryptText: (payload, key) => decryptText(payload as Parameters<typeof decryptText>[0], key),
   decryptBytes: (payload, key) => decryptBytes(payload as Parameters<typeof decryptBytes>[0], key),
 };
+
+const bodies = new SpacePostBodies(prisma, { unwrapKey: crypto.unwrapKey, decryptText: crypto.decryptText });
+/** What an entitled viewer is served for a post. */
+async function served(id: string) {
+  const row = await prisma.post.findUniqueOrThrow({ where: { id } });
+  const [p] = await bodies.reveal([{ id, text: row.text, visibility: row.visibility } as PostRecord]);
+  return p as PostRecord & { bodyUnavailable?: true };
+}
 
 const createdDids: string[] = [];
 const objects = new Map<string, Uint8Array>();
@@ -194,6 +205,11 @@ describe("cutover", () => {
     expect(await t.migration()).toMatchObject({ state: "SPACES_PRIMARY" });
     expect((await t.migration())!.cutoverAt).not.toBeNull();
 
+    // Entitled viewers are served the body from the cached ciphertext.
+    expect((await served(t.text.id)).text).toBe("text body");
+    expect((await served(t.pic.id)).text).toBe("pic body");
+    expect(JSON.stringify((await t.row(t.text.id)).spaceBodyCache)).not.toContain("text body");
+
     // The copy job leaves a cut-over creator alone.
     expect(await t.copy()).toMatchObject({ skipped: "state-spaces_primary" });
     // The sync worker now confirms the copies (rows exist), instead of holding them pending.
@@ -252,6 +268,8 @@ describe("rollback", () => {
     expect(report.changesSinceCutover).toBeGreaterThan(0);
 
     expect(await t.row(t.text.id)).toMatchObject({ text: "edited after cutover", isAuthoritative: true, sourceUri: null, accessPolicyUri: null });
+    expect((await t.row(t.text.id)).spaceBodyCache).toBeNull();
+    expect((await served(t.text.id)).text).toBe("edited after cutover");
     expect(await t.row(fresh.id)).toMatchObject({ text: "posted after cutover", isAuthoritative: true, sourceUri: null });
     expect(await t.row(t.pic.id)).toMatchObject({ text: "pic body", isAuthoritative: true });
     expect((await t.row(gone.id)).deletedAt).not.toBeNull();

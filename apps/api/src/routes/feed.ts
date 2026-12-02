@@ -1,14 +1,15 @@
-import type { ContentRepository, LikeService, PostRecord } from "@foryour-fans/content";
+import type { ContentRepository, LikeService, PostRecord, SpacePostBodies } from "@foryour-fans/content";
 import type { PrismaClient } from "@foryour-fans/database";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { findActiveCreatorByIdentifier } from "../services/creators.js";
-import { checkPostAccess, toLockedStub, toPostResponse } from "./posts.js";
+import { checkPostAccess, revealBodies, toLockedStub, toPostResponse } from "./posts.js";
 
 export interface FeedRoutesOptions {
   prisma: PrismaClient;
   contentRepository: ContentRepository;
   likeService: LikeService;
+  spacePostBodies?: SpacePostBodies;
 }
 
 const DEFAULT_LIMIT = 20;
@@ -53,7 +54,7 @@ function parsePagination(request: FastifyRequest, reply: FastifyReply): { limit:
 
 export async function feedRoutes(
   app: FastifyInstance,
-  { prisma, contentRepository, likeService }: FeedRoutesOptions,
+  { prisma, contentRepository, likeService, spacePostBodies }: FeedRoutesOptions,
 ): Promise<void> {
   /**
    * The home feed — see prompts/full.md PHASE 9. There is no Follow model
@@ -131,7 +132,7 @@ export async function feedRoutes(
       deduped,
       viewerUserId ? { userId: viewerUserId } : null,
     );
-    return deduped.map((post) => ({
+    return (await revealBodies(spacePostBodies, deduped)).map((post) => ({
       ...toPostResponse(post),
       creator: identities.get(post.creatorId) ?? null,
       ...(likeSummaries.get(post.id) ?? { likeCount: 0, likedByViewer: false }),
@@ -176,11 +177,12 @@ export async function feedRoutes(
       viewer ? { userId: viewer.id } : null,
     );
 
+    const revealed = new Map((await revealBodies(spacePostBodies, unlocked)).map((p) => [p.id, p]));
     const shaped = await Promise.all(
       posts.map(async (post, i) => {
         if (!access[i]) return toLockedStub(prisma, post);
         return {
-          ...toPostResponse(post),
+          ...toPostResponse(revealed.get(post.id) ?? post),
           locked: false as const,
           ...(likeSummaries.get(post.id) ?? { likeCount: 0, likedByViewer: false }),
         };

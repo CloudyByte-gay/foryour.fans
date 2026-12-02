@@ -420,6 +420,13 @@ model Post {
   isAuthoritative Boolean   @default(true)
   indexedAt       DateTime?
   cacheExpiresAt  DateTime?
+  /// Spaces step 05: a private cache of a space post's encrypted body
+  /// (`{ algorithm, iv, ciphertext, cid }`, the record's `encryptedBody` and
+  /// CID), so the API can serve an entitled viewer without a PDS round trip.
+  /// Ciphertext only: decrypting it needs the ContentKey, which needs
+  /// CONTENT_KEY_WRAP_SECRET. Written at publish, cutover and sync; null for
+  /// every other post. See packages/content/src/spaceBodies.ts.
+  spaceBodyCache  Json?
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -922,6 +929,9 @@ model SpacesMigrationItem {
   writtenHash     String?
   /// SHA-256 of the plaintext body/bytes alone, for verification.
   contentHash     String?
+  /// Posts: the `encryptedBody` written ({ algorithm, iv, ciphertext }),
+  /// which becomes Post.spaceBodyCache at cutover.
+  encryptedBody   Json?
   /// PENDING | WRITTEN | VERIFIED | REMOVE_PENDING | REMOVED | FAILED | BLOCKED
   state           String                 @default("PENDING")
   blockedReason   String?

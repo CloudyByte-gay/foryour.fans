@@ -18,7 +18,7 @@ import {
   toast,
 } from "@/components/ui";
 import { relativeTime } from "@/lib/format";
-import { POST_VISIBILITY_META, deletePost, type OwnPost } from "@/lib/post";
+import { BODY_UNAVAILABLE_TEXT, POST_VISIBILITY_META, deletePost, type OwnPost } from "@/lib/post";
 
 export function PostList({
   initialPosts,
@@ -73,7 +73,11 @@ export function PostList({
                       <Badge variant={meta.badge}>{meta.label}</Badge>
                       <span className="text-xs text-muted">{relativeTime(post.createdAt)}</span>
                     </div>
-                    <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-sm">{post.text}</p>
+                    {post.bodyUnavailable ? (
+                      <p className="mt-1.5 text-sm italic text-muted">{BODY_UNAVAILABLE_TEXT}</p>
+                    ) : (
+                      <p className="mt-1.5 line-clamp-2 whitespace-pre-line text-sm">{post.text}</p>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <Button asChild variant="ghost" size="sm">

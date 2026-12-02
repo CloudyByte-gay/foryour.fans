@@ -8,6 +8,8 @@ import {
   type ContentRepository,
   type LikeService,
   type PostRecord,
+  type RevealedPost,
+  type SpacePostBodies,
 } from "@foryour-fans/content";
 import { listEffectiveLabels } from "@foryour-fans/moderation";
 import { canAccess, TierNotFoundError, getOwnedTier } from "@foryour-fans/subscriptions";
@@ -20,6 +22,19 @@ export interface PostsRoutesOptions {
   prisma: PrismaClient;
   contentRepository: ContentRepository;
   likeService: LikeService;
+  /** Spaces step 05: decrypts space post bodies for entitled viewers. Absent → bodies pass through. */
+  spacePostBodies?: SpacePostBodies;
+}
+
+/**
+ * Fills in space post bodies (step 05). Only ever call it with posts the
+ * viewer already passed checkPostAccess for.
+ */
+export async function revealBodies<T extends PostRecord>(
+  spacePostBodies: SpacePostBodies | undefined,
+  posts: readonly T[],
+): Promise<Array<RevealedPost<T>>> {
+  return spacePostBodies ? spacePostBodies.reveal(posts) : [...posts];
 }
 
 const createBodySchema = z.object({
@@ -61,8 +76,11 @@ const updateBodySchema = createBodySchema;
  * when the post is not dual-published (the default `PrivateContentRepository`
  * path or a gated post).
  */
-export function toPostResponse(post: PostRecord) {
+export function toPostResponse(post: PostRecord & { bodyUnavailable?: true }) {
   return {
+    // A space post whose body couldn't be read right now (step 05): text is
+    // empty and the client says so, rather than showing a blank post.
+    ...(post.bodyUnavailable ? { bodyUnavailable: true as const } : {}),
     id: post.id,
     creatorId: post.creatorId,
     visibility: post.visibility,
@@ -228,7 +246,7 @@ export async function loadAccessiblePost(
 
 export async function postsRoutes(
   app: FastifyInstance,
-  { prisma, contentRepository, likeService }: PostsRoutesOptions,
+  { prisma, contentRepository, likeService, spacePostBodies }: PostsRoutesOptions,
 ): Promise<void> {
   app.post("/creators/me/posts", { preHandler: [requireSession, requireCsrf] }, async (request, reply) => {
     const parsed = createBodySchema.safeParse(request.body);
@@ -284,7 +302,8 @@ export async function postsRoutes(
         media,
         containsAdultContent,
       });
-      return reply.status(201).send(toPostResponse(post));
+      const [shown] = await revealBodies(spacePostBodies, [post]);
+      return reply.status(201).send(toPostResponse(shown!));
     } catch (error) {
       return sendPostError(error, reply);
     }
@@ -354,7 +373,8 @@ export async function postsRoutes(
         media,
         containsAdultContent,
       });
-      return toPostResponse(post);
+      const [shown] = await revealBodies(spacePostBodies, [post]);
+      return toPostResponse(shown!);
     } catch (error) {
       return sendPostError(error, reply);
     }
@@ -376,7 +396,7 @@ export async function postsRoutes(
         accessible.push(post);
       }
     }
-    return accessible.map(toPostResponse);
+    return (await revealBodies(spacePostBodies, accessible)).map(toPostResponse);
   });
 
   /**
@@ -425,7 +445,8 @@ export async function postsRoutes(
     // feed/list responses don't carry this to avoid an N+1 query per row.
     const labels = (await listEffectiveLabels(prisma, "POST", post.id)).map((l) => l.val);
 
-    return { ...toPostResponse(post), locked: false as const, creator: creatorIdentity, labels, ...likeSummary };
+    const [shown] = await revealBodies(spacePostBodies, [post]);
+    return { ...toPostResponse(shown!), locked: false as const, creator: creatorIdentity, labels, ...likeSummary };
   });
 
   app.delete("/creators/me/posts/:id", { preHandler: [requireSession, requireCsrf] }, async (request, reply) => {

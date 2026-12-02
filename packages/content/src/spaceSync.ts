@@ -1,5 +1,6 @@
 import { Prisma, type AudienceSpace, type PrismaClient, type SpaceRecordCopy, type SpaceRepoSync } from "@foryour-fans/database";
 import { NSID } from "@foryour-fans/lexicons";
+import { spaceBodyCacheOf, toSpaceBodyCacheJson } from "./spaceBodies.js";
 import { spaceRecordUri, type SpaceRepoPull, type SpaceRepoPuller } from "@foryour-fans/atproto";
 
 /**
@@ -59,6 +60,8 @@ interface PendingSummary {
   createdAt?: string;
   keyRef?: string;
   media?: string[];
+  /** The post's encryptedBody, for Post.spaceBodyCache (step 05). Ciphertext only. */
+  encryptedBody?: { algorithm: string; iv: string; ciphertext: string };
 }
 
 type Outcome = "applied" | "pending" | { skip: string };
@@ -298,10 +301,16 @@ export class AudienceSpaceSyncer {
 
   private async applyPost(space: AudienceSpace, copy: SpaceRecordCopy, ripe: boolean, now: Date): Promise<Outcome> {
     const row = await this.prisma.post.findUnique({ where: { sourceUri: copy.uri } });
+    const summary = (copy.pending ?? {}) as PendingSummary;
+    const bodyCache = toSpaceBodyCacheJson(spaceBodyCacheOf(summary.encryptedBody, copy.cid!));
     if (row) {
       if (row.deletedAt) return { skip: "deleted-locally" };
-      if (row.sourceCid !== copy.cid) {
-        await this.prisma.post.update({ where: { id: row.id }, data: { sourceCid: copy.cid, indexedAt: now } });
+      const cached = row.spaceBodyCache as { cid?: string } | null;
+      if (row.sourceCid !== copy.cid || (bodyCache && cached?.cid !== copy.cid)) {
+        await this.prisma.post.update({
+          where: { id: row.id },
+          data: { sourceCid: copy.cid, indexedAt: now, ...(bodyCache ? { spaceBodyCache: bodyCache } : {}) },
+        });
       }
       return "applied";
     }
@@ -311,7 +320,6 @@ export class AudienceSpaceSyncer {
     // A step 04 migration copy, staged until cutover points the row at it.
     if (await this.isStagedMigrationCopy(copy.uri)) return "pending";
 
-    const summary = (copy.pending ?? {}) as PendingSummary;
     if (summary.keyRef !== copy.uri) return { skip: "invalid-record" };
     const key = await this.prisma.contentKey.findUnique({ where: { subjectUri: copy.uri } });
     if (!key) return { skip: "no-content-key" };
@@ -336,6 +344,7 @@ export class AudienceSpaceSyncer {
           isAuthoritative: false,
           indexedAt: now,
           createdAt,
+          ...(bodyCache ? { spaceBodyCache: bodyCache } : {}),
         },
       });
       await tx.contentKey.update({ where: { id: key.id }, data: { postId: post.id } });
@@ -400,10 +409,11 @@ export class AudienceSpaceSyncer {
   }
 }
 
-/** Only what the applier reads; never the ciphertext or the blob ref. */
+/** Only what the applier reads: for a post, its fields and encrypted body; never a blob. */
 function summarize(collection: string, value: Record<string, unknown> | undefined): PendingSummary {
   if (collection !== NSID.post || !value) return {};
-  const body = value.encryptedBody as { keyRef?: unknown } | undefined;
+  const body = value.encryptedBody as { keyRef?: unknown; algorithm?: unknown; iv?: unknown; ciphertext?: unknown } | undefined;
+  const cache = spaceBodyCacheOf(body, "");
   const media = Array.isArray(value.media)
     ? value.media.flatMap((m: unknown) => {
         const uri = (m as { uri?: unknown } | null)?.uri;
@@ -414,5 +424,6 @@ function summarize(collection: string, value: Record<string, unknown> | undefine
     ...(typeof value.createdAt === "string" ? { createdAt: value.createdAt } : {}),
     ...(typeof body?.keyRef === "string" ? { keyRef: body.keyRef } : {}),
     ...(media.length ? { media } : {}),
+    ...(cache ? { encryptedBody: { algorithm: cache.algorithm, iv: cache.iv, ciphertext: cache.ciphertext } } : {}),
   };
 }

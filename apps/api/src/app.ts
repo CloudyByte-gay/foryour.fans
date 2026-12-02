@@ -10,7 +10,7 @@ import {
   type PublishAtRecord,
   type SigningKeyResolver,
 } from "@foryour-fans/atproto";
-import { LikeService, type ContentRepository } from "@foryour-fans/content";
+import { LikeService, type ContentRepository, type SpacePostBodies } from "@foryour-fans/content";
 import type { PrismaClient } from "@foryour-fans/database";
 import type { MediaProcessor, ObjectStorage } from "@foryour-fans/media";
 import type { KeyGrantService, PaymentProvider, PayoutProvider } from "@foryour-fans/subscriptions";
@@ -82,6 +82,8 @@ export interface BuildAppOptions {
    * documented, deferred protocol gap).
    */
   keyGrantService?: KeyGrantService;
+  /** Spaces step 05: decrypts space post bodies for entitled viewers (needs CONTENT_KEY_WRAP_SECRET). */
+  spacePostBodies?: SpacePostBodies;
   /** Phase 14 — automated report-triage hook; see @foryour-fans/moderation's classifiers/types.ts. */
   classifier: ContentClassifier;
   /** Phase 15 — see errorReporting.ts. Defaults to a real, logging-based reporter if omitted. */
@@ -111,6 +113,7 @@ export function buildApp({
   objectStorage,
   mediaProcessor,
   keyGrantService,
+  spacePostBodies,
   classifier,
   errorReporter,
   resolveSpaceSigningKey,
@@ -290,12 +293,12 @@ export function buildApp({
     await scope.register(tiersRoutes, { prisma, publishAtRecord, deleteAtRecord });
     await scope.register(subscriptionsRoutes, { prisma, paymentProvider });
     await scope.register(payoutsRoutes, { prisma, payoutProvider });
-    await scope.register(dashboardRoutes, { prisma, contentRepository, payoutProvider });
-    await scope.register(postsRoutes, { prisma, contentRepository, likeService: likes });
+    await scope.register(dashboardRoutes, { prisma, contentRepository, payoutProvider, spacePostBodies });
+    await scope.register(postsRoutes, { prisma, contentRepository, likeService: likes, spacePostBodies });
     await scope.register(commentsRoutes, { prisma, contentRepository });
     await scope.register(likesRoutes, { prisma, contentRepository, likeService: likes });
     await scope.register(mediaRoutes, { prisma, objectStorage, mediaProcessor, contentRepository });
-    await scope.register(feedRoutes, { prisma, contentRepository, likeService: likes });
+    await scope.register(feedRoutes, { prisma, contentRepository, likeService: likes, spacePostBodies });
     await scope.register(contentKeysRoutes, {
       prisma,
       keyGrantService,

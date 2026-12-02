@@ -1,4 +1,4 @@
-import type { Creator, Post, Prisma, PrismaClient } from "@foryour-fans/database";
+import { Prisma, type Creator, type Post, type PrismaClient } from "@foryour-fans/database";
 import { NSID } from "@foryour-fans/lexicons";
 import {
   AtRecordDeleteError,
@@ -579,6 +579,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
           bskyCid: published.bskyCid,
           canonicalUri: published.postUri,
           accessPolicyUri: null,
+          spaceBodyCache: Prisma.DbNull,
           isAuthoritative: false,
           indexedAt: now,
           containsAdultContent: merged.containsAdultContent,
@@ -602,6 +603,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
           bskyCid: null,
           canonicalUri: null,
           accessPolicyUri: null,
+          spaceBodyCache: Prisma.DbNull,
           isAuthoritative: true,
           indexedAt: null,
           containsAdultContent: merged.containsAdultContent,

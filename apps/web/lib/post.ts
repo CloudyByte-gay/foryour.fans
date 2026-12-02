@@ -134,7 +134,17 @@ export interface OwnPost {
    * it; older fixtures may omit it, in which case it's treated as `false`.
    */
   containsAdultContent?: boolean;
+  /**
+   * Set when the post's body is stored in the creator's private space and
+   * couldn't be read just now (the API sends `text: ""`). Render
+   * BODY_UNAVAILABLE_TEXT instead of a blank post, and never offer to edit
+   * it from the empty text.
+   */
+  bodyUnavailable?: boolean;
 }
+
+/** Shown in place of a post body the server couldn't read right now. */
+export const BODY_UNAVAILABLE_TEXT = "This post can't be shown right now. Please try again in a little while.";
 
 export interface PostCreatorIdentity {
   did: string;

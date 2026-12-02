@@ -21,6 +21,7 @@ import {
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
 import {
   AtprotoSpacesContentRepository,
+  SpacePostBodies,
   spacesRoutingFor,
   CreatorOwnedContentRepository,
   LikeService,
@@ -29,6 +30,7 @@ import {
 } from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
 import {
+  decryptText,
   encryptBytes,
   generateContentKey,
   encryptText,
@@ -173,6 +175,16 @@ const keyGrantService = gatedEnabled
   ? new KeyGrantService(prisma, (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!))
   : undefined;
 
+// Spaces step 05: space posts keep only ciphertext locally; routes decrypt
+// it for viewers who passed the entitlement check (same key custody as the
+// key grant above).
+const spacePostBodies = env.ATPROTO_SPACES_CONTENT_ENABLED
+  ? new SpacePostBodies(prisma, {
+      unwrapKey: (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!),
+      decryptText: (payload, key) => decryptText(payload as Parameters<typeof decryptText>[0], key),
+    })
+  : undefined;
+
 // Bluesky-style AT-backed likes. With CREATOR_OWNED_PDS_ENABLED, a like on a
 // post that has a canonical fans.foryour.post record is written to the LIKER's
 // own repo (and paired with an app.bsky.feed.like for a PUBLIC post); without
@@ -222,6 +234,7 @@ const app = buildApp({
   objectStorage,
   mediaProcessor,
   keyGrantService,
+  spacePostBodies,
   classifier,
   resolveSpaceSigningKey: env.ATPROTO_SPACES_ENABLED ? createSigningKeyResolver() : undefined,
 });

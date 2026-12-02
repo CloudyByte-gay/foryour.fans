@@ -13,6 +13,7 @@ import {
   type GatedPublishResult,
 } from "./creatorOwnedRepository.js";
 import { ensureAudienceSpace } from "./audienceSpaces.js";
+import { spaceBodyCacheOf, toSpaceBodyCacheJson } from "./spaceBodies.js";
 import { PostMediaError } from "./media.js";
 import type { CreatePostInput } from "./types.js";
 
@@ -157,7 +158,12 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
         policyUri: space.spaceUri,
         algorithm: enc.algorithm,
         wrappedKey: crypto.wrapKey(contentKey),
-        persist: async (tx: Prisma.TransactionClient) => {
+        persist: async (tx: Prisma.TransactionClient, postId: string) => {
+          // The private ciphertext cache the API decrypts for entitled viewers (step 05).
+          await tx.post.update({
+            where: { id: postId },
+            data: { spaceBodyCache: toSpaceBodyCacheJson(spaceBodyCacheOf(enc, result.cid)) },
+          });
           for (const m of media) {
             if (!m.created) continue;
             await tx.mediaAsset.update({
