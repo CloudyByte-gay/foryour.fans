@@ -60,12 +60,17 @@ describe("createRedisRequestLock", () => {
     const a = createRedisRequestLock(connect(), { keyPrefix, leaseMs: 60, retryMs: 5 });
     const b = createRedisRequestLock(connect(), { keyPrefix, leaseMs: 60, retryMs: 5, acquireTimeoutMs: 1000 });
     const order: string[] = [];
+    let held!: () => void;
+    const aHolds = new Promise<void>((resolve) => (held = resolve));
     const slow = a("n", async () => {
       order.push("a-start");
+      held();
       await sleep(200);
       order.push("a-end");
     });
-    await sleep(10);
+    // Start B only once A holds the lock (well past A's 60 ms lease), not
+    // after a fixed delay: on a slow runner B could otherwise win the race.
+    await aHolds;
     await b("n", () => void order.push("b"));
     await slow;
     expect(order).toEqual(["a-start", "a-end", "b"]);
