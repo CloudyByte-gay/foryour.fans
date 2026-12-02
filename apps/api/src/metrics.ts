@@ -1,4 +1,5 @@
-import { collectDefaultMetrics, Counter, Histogram, Registry } from "prom-client";
+import { collectDefaultMetrics, Counter, Gauge, Histogram, Registry } from "prom-client";
+import type { PrismaClient } from "@foryour-fans/database";
 import type { FastifyInstance } from "fastify";
 
 export interface Metrics {
@@ -63,6 +64,61 @@ export function createMetrics(): Metrics {
   };
 
   return { registry, httpRequestDuration, spaces };
+}
+
+/**
+ * Step 06f: Spaces health gauges, read from the database at scrape time so
+ * problems found by the separate sync worker are visible on this endpoint
+ * too. Labels are fixed issue names; never a DID or space.
+ *
+ * - `spaces_lifecycle_issues{issue}`: ACTIVE spaces with an open lifecycle
+ *   issue (not-found, deleted awaiting confirmation, policy-drift, policy-type).
+ * - `spaces_sync_failing`: space repos whose last pull failed.
+ * - `spaces_key_vault_pending`: content keys of creators with a key vault
+ *   that aren't sealed into it yet.
+ *
+ * Suggested alerts are in docs/spaces-canary-runbook.md.
+ */
+export const LIFECYCLE_ISSUES = ["not-found", "deleted", "policy-drift", "policy-type"] as const;
+
+export function registerSpacesHealthGauges(registry: Registry, prisma: PrismaClient): void {
+  new Gauge({
+    name: "spaces_lifecycle_issues",
+    help: "ACTIVE audience spaces with an open lifecycle issue, by issue.",
+    labelNames: ["issue"],
+    registers: [registry],
+    async collect() {
+      const rows = await prisma.audienceSpace.groupBy({
+        by: ["lifecycleIssue"],
+        where: { status: "ACTIVE", lifecycleIssue: { not: null } },
+        _count: true,
+      });
+      for (const issue of LIFECYCLE_ISSUES) {
+        this.set({ issue }, rows.find((r) => r.lifecycleIssue === issue)?._count ?? 0);
+      }
+    },
+  });
+  new Gauge({
+    name: "spaces_sync_failing",
+    help: "Space repos whose most recent sync pull failed.",
+    registers: [registry],
+    async collect() {
+      this.set(await prisma.spaceRepoSync.count({ where: { consecutiveFailures: { gt: 0 } } }));
+    },
+  });
+  new Gauge({
+    name: "spaces_key_vault_pending",
+    help: "Content keys of creators with a key vault that are not sealed into it yet.",
+    registers: [registry],
+    async collect() {
+      const [row] = await prisma.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*)::bigint AS n
+        FROM content_keys k JOIN creators c ON c.id = k."creatorId"
+        WHERE c."keyVaultPublicKey" IS NOT NULL
+          AND k."vaultRecipient" IS DISTINCT FROM c."keyVaultPublicKey"`;
+      this.set(Number(row?.n ?? 0));
+    },
+  });
 }
 
 export interface MetricsRoutesOptions {

@@ -21,7 +21,7 @@ import type { Redis } from "ioredis";
 import { randomUUID } from "node:crypto";
 import type { Env } from "./config/env.js";
 import { LoggingErrorReporter, type ErrorReporter } from "./errorReporting.js";
-import { createMetrics, metricsRoutes } from "./metrics.js";
+import { createMetrics, metricsRoutes, registerSpacesHealthGauges } from "./metrics.js";
 import { registerErrorHandler } from "./plugins/error-handler.js";
 import { sessionPlugin } from "./plugins/session.js";
 import { adminRoutes } from "./routes/admin.js";
@@ -211,6 +211,7 @@ export function buildApp({
   // metrics.ts for why this uses its own Registry rather than prom-client's
   // process-wide default one.
   const metrics = createMetrics();
+  if (env.ATPROTO_SPACES_CONTENT_ENABLED) registerSpacesHealthGauges(metrics.registry, prisma);
   registerErrorHandler(app, errorReporter ?? new LoggingErrorReporter(app.log), metrics.spaces);
   app.register(metricsRoutes, { registry: metrics.registry });
   app.addHook("onResponse", (request, reply, done) => {

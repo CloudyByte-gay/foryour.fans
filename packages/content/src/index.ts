@@ -55,6 +55,6 @@ export type { RolloutInventory, RolloutInventoryOptions } from "./spacesInventor
 export type { CreatorMigrationReport, MigrationCrypto, PostClass, SpacesMigratorDeps } from "./spacesMigration.js";
 export { isSpacesMigrationFenceError, spacesRoutingFor } from "./spacesRouting.js";
 export type { SpacesRouting } from "./spacesRouting.js";
-export type { CutoverReport, RollbackReport } from "./spacesMigration.js";
+export type { CutoverReport, RetireReport, RollbackReport } from "./spacesMigration.js";
 export { SpacePostBodies } from "./spaceBodies.js";
 export type { RevealedPost, SpaceBodyCache, SpacePostBodiesDeps } from "./spaceBodies.js";

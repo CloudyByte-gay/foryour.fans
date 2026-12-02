@@ -66,10 +66,25 @@ is stubbed. One API process, local Postgres 16 and Redis 7, all on one laptop.
    handles this. After a large migration, run `ANALYZE subscriptions;`
    by hand.
 
+## Key grants (step 06f)
+
+`KeyGrantService.requestContentKeyGrant` measured in-process, without HTTP
+or session lookup. Each call covers the entitlement decision, the key
+unwrap and the grant row insert, at 10,000 subscribers:
+
+| Concurrency | Grants/s | p50 ms | p95 ms | p99 ms |
+|---|---|---|---|---|
+| 1 | 436 | 1.8 | 2.8 | 5.7 |
+| 16 | 1671 | 9.1 | 12.0 | 16.4 |
+| 64 | 1822 | 34.9 | 40.0 | 42.7 |
+
+Same harness, `-t "key grant"`. Grants are cheaper than `checkAccess`
+because there is no ES256K verification. They are bounded by Postgres
+writes (one grant row each).
+
 ## Not measured yet
 
 - Credential mint latency on a real host. The PDS calls us during a mint, so
   mint time = PDS work + network + the numbers above.
-- `POST /content-keys/grant`, the other per-read call for other apps.
 - The read path at projected subscriber counts. Step 05d measured a 20-post
   feed: space posts at p50 12.6 ms and p95 29.2 ms.

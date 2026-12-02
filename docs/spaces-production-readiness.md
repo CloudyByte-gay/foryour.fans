@@ -340,16 +340,27 @@ record. Fixed in 05d.
   3. **One reference PDS only.** The plan needs two, then a third-party beta
      host.
   4. **Revocation for other apps** is bounded by the 10-minute credential,
-     not p99 ≤ 60 s: push revocation is not built.
+     not p99 ≤ 60 s. **Upstream-blocked (step 06f finding):** on PDS 0.6.1,
+     `com.atproto.space.notifyCredentialsRevoked` needs:
+     - service auth from the space *authority*;
+     - the revoked credentials' `jti`s, which only the authority's PDS mints.
+
+     The PDS never sends it itself under managedspace, and a managing app
+     never learns credential IDs. We have nothing to push until upstream
+     gives managedspace a revoke path.
   5. **Sync freshness for other apps' writes** is minutes, not p95 ≤ 30 s:
-     `notifySpaceUpdate` is not registered.
+     `notifySpaceUpdate` is not registered (upstream #5491). In practice,
+     today only the creator writes into their spaces, through us, and we
+     index those writes as we make them. So polling only matters for the
+     creator editing through another app.
   6. **Load:** `checkAccess` measured in step 06e ([load report](./spaces-load.md)):
      about 800 checks/s per API process, p50 3.3 ms single-request, flat
      from 10k to 50k subscribers. Fixed: DID documents are now cached, where
      before every check went to PLC. Open: credential mint latency on a real
      host, key-grant load, and the per-IP limit (6000/min per PDS) as a
      threshold decision.
-  7. **Video over 5 MB** can't go into a space.
+  7. **Video over 5 MB** can't go into a space. Design (chunked media) in
+     [large media](./spaces-large-media.md); not built.
   8. **Rehearsals:** backup restore with keys, and rebuild without legacy
      bodies or S3, are done (step 06d,
      [recovery rehearsal](./spaces-recovery-rehearsal.md)). Finding: keys live
@@ -361,7 +372,8 @@ record. Fixed in 05d.
      now needs only `CREATOR_OWNED_PDS_ENABLED` and `CONTENT_KEY_WRAP_SECRET`.
      The production refusal of `ATPROTO_SPACES_ENABLED` stays until step 06
      is authorized with a GO.
-  10. **Lifecycle:** handled in code by step 06c: `SpaceDeleted`,
+  10. **Lifecycle:** retirement built in step 06f (`migrate:spaces --retire`,
+      below); handled in code by step 06c: `SpaceDeleted`,
       `SpaceNotFound`, policy drift, orphaned empty spaces. On PDS 0.6.1 a
       deletion reads as `SpaceNotFound`, so it needs an operator to confirm.
       Still open: retirement (deleting retained snapshots and legacy copies),

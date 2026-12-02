@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { getPrismaClient, type PrismaClient } from "@foryour-fans/database";
+import { getPrismaClient, Prisma, type PrismaClient } from "@foryour-fans/database";
 import {
   decryptBytes,
   decryptText,
@@ -12,7 +12,8 @@ import {
 import { afterAll, describe, expect, it } from "vitest";
 import { AtprotoSpacesContentRepository } from "./atprotoSpacesRepository.js";
 import { FakePds } from "./fakePds.js";
-import { FakeBlobReader, FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js";
+import { FakeBlobReader, FakeKeyVaultStore, FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js";
+import { CreatorKeyVault } from "./keyVault.js";
 import { AudienceSpaceSyncer } from "./spaceSync.js";
 import { SpacesMigrator, type MigrationCrypto } from "./spacesMigration.js";
 import { isSpacesMigrationFenceError, spacesRoutingFor } from "./spacesRouting.js";
@@ -113,6 +114,7 @@ async function verifiedCreator() {
 afterAll(async () => {
   for (const did of createdDids) {
     const creators = await prisma.creator.findMany({ where: { did } });
+    await prisma.spacesMigrationSnapshot.deleteMany({ where: { migration: { creator: { did } } } });
     await prisma.spacesCreatorMigration.deleteMany({ where: { creator: { did } } });
     await prisma.spacesMigrationJournal.deleteMany({ where: { creatorId: { in: creators.map((c) => c.id) } } });
     await prisma.contentKey.deleteMany({ where: { creator: { did } } });
@@ -334,3 +336,50 @@ describe("rollback", () => {
   });
 });
 
+
+describe("retirement (step 06f)", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  it("refuses inside the rollback window, without a current key vault, and before cutover", async () => {
+    const t = await verifiedCreator();
+    expect(await t.migrator.retire(t.did, { retentionMs: 0 })).toMatchObject({ outcome: "refused", reason: "state-verified" });
+    await t.cutover();
+    expect(await t.migrator.retire(t.did, { retentionMs: 7 * DAY })).toMatchObject({ outcome: "refused", reason: "inside-retention-window" });
+    expect(await t.migrator.retire(t.did, { retentionMs: 0 })).toMatchObject({ outcome: "refused", reason: "no-key-vault" });
+    expect(await prisma.spacesMigrationSnapshot.count({ where: { postId: t.text.id } })).toBe(1);
+  });
+
+  it("refuses while a snapshotted post isn't served from its space", async () => {
+    const t = await verifiedCreator();
+    await t.cutover();
+    await prisma.post.update({ where: { id: t.text.id }, data: { spaceBodyCache: Prisma.DbNull } });
+    const report = await t.migrator.retire(t.did, { retentionMs: 0, requireKeyVault: false });
+    expect(report).toMatchObject({ outcome: "refused", reason: "posts-not-served-from-space", problems: [{ postId: t.text.id, problem: "no-body-cache" }] });
+  });
+
+  it("with the vault current and the window passed: a dry run, then snapshots go, the creator stays on Spaces", async () => {
+    const t = await verifiedCreator();
+    await t.cutover();
+    const vault = new CreatorKeyVault(prisma, { store: new FakeKeyVaultStore(), unwrapKey: crypto.unwrapKey, wrapKey: crypto.wrapKey, scryptLogN: 15 });
+    await vault.setUp(t.creator.id, "a long creator passphrase");
+
+    const dry = await t.migrator.retire(t.did, { retentionMs: 0 });
+    expect(dry).toMatchObject({ outcome: "ready", snapshots: 2 });
+    expect(await prisma.spacesMigrationSnapshot.count({ where: { postId: { in: [t.text.id, t.pic.id] } } })).toBe(2);
+
+    expect(await t.migrator.retire(t.did, { retentionMs: 0, dryRun: false })).toMatchObject({ outcome: "retired", snapshots: 2 });
+    expect(await prisma.spacesMigrationSnapshot.count({ where: { postId: { in: [t.text.id, t.pic.id] } } })).toBe(0);
+    expect(await prisma.spacesMigrationJournal.count({ where: { creatorId: t.creator.id } })).toBe(0);
+    expect(await t.migration()).toMatchObject({ state: "RETIRED" });
+
+    // Still served from the space; new gated posts still go to the space.
+    expect((await served(t.text.id)).text).toBe("text body");
+    expect(await spacesRoutingFor(prisma, t.creator.id)).toBe("spaces");
+    const fresh = await t.repo.createPost({ creatorId: t.creator.id, visibility: "SUBSCRIBERS", text: "after retirement" });
+    expect((await t.row(fresh.id)).accessPolicyUri).toMatch(/^at:space\//);
+    // Edits are no longer journaled, and rollback isn't offered.
+    await t.repo.updatePost(fresh.id, t.creator.id, { text: "edited after retirement" });
+    expect(await prisma.spacesMigrationJournal.count({ where: { creatorId: t.creator.id } })).toBe(0);
+    expect(await t.rollback()).toMatchObject({ outcome: "refused", reason: "state-retired" });
+  });
+});
