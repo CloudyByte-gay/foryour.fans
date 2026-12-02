@@ -33,13 +33,17 @@ export function createFakeOAuthClient(overrides: Partial<OAuthClientLike> = {}):
   return {
     clientMetadata: {},
     jwks: { keys: [] },
-    authorize: async (_handle, options) => {
-      state = options?.state ?? null;
-      return new URL("https://pds.example/oauth/authorize?fake=1");
-    },
     callback: async (params) => ({ session: {} as OAuthSession, state: params.get("appstate") ?? state }),
     restore: async (did) => ({ did }) as unknown as OAuthSession,
     ...overrides,
+    // Always records the state (the fake callback echoes it back), even when
+    // a test overrides what authorize returns.
+    authorize: async (handle, options) => {
+      state = options?.state ?? null;
+      return overrides.authorize
+        ? overrides.authorize(handle, options)
+        : new URL("https://pds.example/oauth/authorize?fake=1");
+    },
   };
 }
 

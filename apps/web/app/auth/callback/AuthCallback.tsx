@@ -19,6 +19,13 @@ type Phase = "working" | "error";
 
 /** Copy per authorization-server error code. `access_denied` = user declined. */
 function describeError(code: string | null): { title: string; message: string } {
+  if (code === "wrong_account") {
+    return {
+      title: "That was a different account",
+      message:
+        "The permission was approved by a different account than the one you're signed in with, so it wasn't used. Sign in with the account you want to give permission for and try again.",
+    };
+  }
   if (code === "access_denied") {
     return {
       title: "Sign-in cancelled",

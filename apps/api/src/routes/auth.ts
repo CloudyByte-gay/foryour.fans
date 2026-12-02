@@ -41,7 +41,13 @@ const startBodySchema = z.object({
   handle: z.string().trim().min(1, "handle is required"),
 });
 
-const OAUTH_COOKIE = "ff_oauth_state";
+export const OAUTH_COOKIE = "ff_oauth_state";
+/**
+ * Redis key prefix for what an authorization was started for, keyed by its
+ * state. Only set by flows that need more than sign-in (Spaces re-consent,
+ * routes/spacesCreator.ts); plain logins have none.
+ */
+export const OAUTH_INTENT_PREFIX = "atproto:oauth:intent:";
 
 function sessionCookieOptions(isProduction: boolean) {
   return {
@@ -145,6 +151,20 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
     } catch (error) {
       request.log.warn({ err: error }, "failed to finish sign-in profile sync");
       return reply.redirect(`${callbackUrl}?error=exchange_failed`);
+    }
+    // A re-consent (e.g. the Spaces permission) must come back as the same
+    // account that asked for it; signing in as someone else here is not a
+    // way to switch accounts.
+    const intentKey = `${OAUTH_INTENT_PREFIX}${browserState}`;
+    const intentRaw = await redis.get(intentKey);
+    if (intentRaw) {
+      await redis.del(intentKey);
+      const intent = JSON.parse(intentRaw) as { kind: string; did: string };
+      if (intent.did !== user.did) {
+        request.log.warn({ kind: intent.kind }, "oauth re-consent completed by a different account");
+        reply.clearCookie(OAUTH_COOKIE, { path: "/" });
+        return reply.redirect(`${callbackUrl}?error=wrong_account`);
+      }
     }
     await promoteAdminIfConfigured(prisma, user.did, adminDids);
 

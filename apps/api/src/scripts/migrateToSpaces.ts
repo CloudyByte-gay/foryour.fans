@@ -30,6 +30,7 @@ import {
 import { createRedisRequestLock, getRedisClient } from "@foryour-fans/shared";
 import pino from "pino";
 import { loadEnv } from "../config/env.js";
+import { grantsCreatorSpaces } from "../routes/spacesCreator.js";
 
 /**
  * Spaces step 04b: copy existing gated content into audience spaces
@@ -145,7 +146,11 @@ const migrator = new SpacesMigrator(prisma, {
     pdsUrl !== null &&
     isSupportedSpacesHost(pdsUrl, env.ATPROTO_SPACES_SUPPORTED_HOSTS),
   checkSession: async (did) => {
-    await oauthClient.restore(did);
+    const session = await oauthClient.restore(did);
+    // The creator must have granted the space permission (step 05b re-consent).
+    if (!grantsCreatorSpaces((await session.getTokenInfo(false)).scope)) {
+      throw new Error("the creator hasn't granted the space permission");
+    }
   },
   log: (level, message, context) => log[level](context, message),
 });
