@@ -101,6 +101,33 @@ That last rule is how (b) and later recipient types can be added without
 a format change: `KeyExportRecipient` / `KeyExportIdentity` in
 `packages/media/src/keyExport.ts`.
 
+**`x25519` stanza (creator recovery key).**
+
+- Fields: `recipient` (base64 32-byte X25519 public key), `epk` (base64
+  ephemeral public key), `iv`, `wrappedKey`.
+- `shared = X25519(ephemeral private, recipient public)`.
+- `KEK = HKDF-SHA256(ikm = shared, salt = epk ‖ recipient, info = "foryour.fans/content-key-export/x25519", 32)`.
+- Wrapping: the file key under `KEK` with AES-256-GCM and additional data
+  `H ‖ "\nrecipient:x25519"`. There is a fresh ephemeral key per stanza.
+- Openers skip stanzas whose `recipient` isn't their public key.
+- Sealing needs only the public key. That is how the server writes keys to
+  the creator's vault without being able to open them later.
+
+**Sealed recovery key (`foryour.fans/recovery-key` v1).** This is the
+creator's X25519 private key, protected by their passphrase:
+
+```jsonc
+{ "format": "foryour.fans/recovery-key", "version": 1, "algorithm": "X25519",
+  "publicKey": "<b64 32B>", "createdAt": "…",
+  "kdf": { "type": "scrypt", "salt": "<b64 16B>", "logN": 17, "r": 8, "p": 1 },
+  "iv": "<b64 12B>", "ciphertext": "<b64 private key‖tag>" }
+```
+
+- Encryption: AES-256-GCM under the scrypt key, with additional data
+  `SHA-256(format ‖ "\n" ‖ version ‖ "\n" ‖ "X25519" ‖ "\n" ‖ publicKey ‖ "\n" ‖ createdAt)`.
+- Openers apply the same scrypt bounds as above, and check that the
+  private key derives the stated public key.
+
 ### Threat model
 
 - **The export is only as strong as the passphrase.** scrypt at 2^17 slows
