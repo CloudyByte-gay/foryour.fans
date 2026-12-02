@@ -1,5 +1,17 @@
 # AT OAuth private_key_jwt signing key: EC P-256, PKCS#8 PEM — the format
 # JoseKey.fromImportable() in packages/atproto/src/oauthClient.ts expects.
+# Envelope key for per-post content keys (CONTENT_KEY_WRAP_SECRET). Never
+# rotate or recreate it: every wrapped content key in the database needs it.
+# Creators' key vaults hold their own copies (docs/creator-key-recovery.md).
+resource "random_password" "content_key_wrap" {
+  length  = 48
+  special = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "tls_private_key" "oauth" {
   algorithm   = "ECDSA"
   ecdsa_curve = "P256"
@@ -15,6 +27,7 @@ locals {
     "s3-access-key-id"     = google_storage_hmac_key.runtime.access_id
     "s3-secret-access-key" = google_storage_hmac_key.runtime.secret
     "admin-dids"           = var.admin_dids
+    "content-key-wrap"     = random_password.content_key_wrap.result
   }
 }
 

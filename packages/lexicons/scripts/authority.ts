@@ -53,6 +53,8 @@ import {
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const AUTHORITY_DIR = `${ROOT}authority`;
 const DID_JSON = `${AUTHORITY_DIR}/did.json`;
+/** Must match the fragment of ATPROTO_SPACES_MANAGING_APP (infrastructure/gcp/terraform/main.tf). */
+const SPACES_SERVICE_ID = "foryour_fans_spaces";
 const CAR_FILE = `${AUTHORITY_DIR}/authority-repo.car`;
 const MANIFEST = `${AUTHORITY_DIR}/manifest.json`;
 const GENERATED_TS = `${ROOT}src/authorityArtifact.generated.ts`;
@@ -115,6 +117,16 @@ function didDocument(did: string, publicKeyMultibase: string, serviceEndpoint: s
         id: "#atproto_pds",
         type: "AtprotoPersonalDataServer",
         serviceEndpoint,
+      },
+      // atproto Spaces: our managing-app service. A space host resolves
+      // `did:web:foryour.fans#foryour_fans_spaces` (each audience space's
+      // managedspace policy) to this endpoint and calls
+      // com.atproto.managedspace.checkAccess on it. The web app proxies
+      // /api/* to the API (docs/spaces-implementation.md).
+      {
+        id: `#${SPACES_SERVICE_ID}`,
+        type: "ForyourFansSpacesManagingApp",
+        serviceEndpoint: `${serviceEndpoint}/api`,
       },
     ],
   };

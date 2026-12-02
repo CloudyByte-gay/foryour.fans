@@ -63,6 +63,16 @@ resource "google_compute_instance" "ingest" {
     pg_listen     = var.database_host == "vm" ? "*" : local.db_vm_ip
     api_image     = var.api_image
     jetstream_url = var.jetstream_url
+    # The Spaces sync worker (apps/api/src/spaceSync.ts) runs beside the
+    # ingester when Spaces is on: one always-on process, like ingest.
+    spaces_enabled         = var.spaces_enabled
+    public_url             = var.site_url
+    spaces_managing_app    = local.spaces_managing_app
+    spaces_creator_dids    = var.spaces_creator_dids
+    spaces_supported_hosts = var.spaces_supported_hosts
+    redis_secret_id        = google_secret_manager_secret.app["redis-url"].secret_id
+    oauth_secret_id        = google_secret_manager_secret.app["oauth-signing-key"].secret_id
+    wrap_secret_id         = google_secret_manager_secret.app["content-key-wrap"].secret_id
   })
 
   # Compute Engine only runs the startup script at boot. After a release

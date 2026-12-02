@@ -313,3 +313,27 @@ variable "budget_alert_emails" {
   description = "Email addresses to notify on budget thresholds (via a Monitoring notification channel)."
   default     = []
 }
+
+# ---- atproto Spaces (docs/spaces-rollout.md) ----
+# Off by default. The API refuses ATPROTO_SPACES_ENABLED under
+# NODE_ENV=production; this stack runs NODE_ENV=development (main.tf).
+# Turning it on also turns on CREATOR_OWNED_PDS_ENABLED, which is
+# SITE-WIDE: every creator's public posts dual-publish to Bluesky and likes
+# are written to likers' own repos.
+variable "spaces_enabled" {
+  type        = bool
+  description = "Enable atproto Spaces (private posts in creators' own accounts) for the cohort below."
+  default     = false
+}
+
+variable "spaces_creator_dids" {
+  type        = string
+  description = "Comma-separated creator DIDs in the Spaces cohort (ATPROTO_SPACES_CREATOR_DIDS)."
+  default     = ""
+}
+
+variable "spaces_supported_hosts" {
+  type        = string
+  description = "Comma-separated PDS hostnames probed for Spaces support (ATPROTO_SPACES_SUPPORTED_HOSTS)."
+  default     = ""
+}

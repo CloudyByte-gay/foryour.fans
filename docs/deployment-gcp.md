@@ -1047,6 +1047,35 @@ Put the image tags in `terraform.tfvars` so a release is just `apply` after
 bumping them. Without Terraform, the equivalent is `gcloud run deploy api`
 / `web` + `gcloud run jobs update` with the new `--image`.
 
+**Turning on atproto Spaces (POC only)** — off by default. In
+`terraform.tfvars`:
+
+```hcl
+spaces_enabled         = true
+spaces_creator_dids    = "did:plc:…"     # the opt-in cohort
+spaces_supported_hosts = "pds.example"   # PDS hostnames probed for Spaces support
+```
+
+- **Site-wide side effect.** This also sets `CREATOR_OWNED_PDS_ENABLED=true`
+  for the whole site: every creator's public posts dual-publish to Bluesky,
+  and likes are written to likers' own repos.
+- **What the apply does.**
+  - Adds the Spaces env vars to the API.
+  - Starts the sync worker on the ingest VM. Any change to the VM startup
+    script replaces the VM; the ingester resumes from its cursor.
+  - Creates the `content-key-wrap` secret on first apply. That secret must
+    never be rotated or recreated, which is why it has `prevent_destroy`.
+- **Managing-app discovery.** Space hosts find our `checkAccess` endpoint
+  through `#foryour_fans_spaces` in `https://foryour.fans/.well-known/did.json`,
+  which is served by the web image.
+- **After the apply, each cohort creator:**
+  1. opens Creator settings → "Where your subscriber-only posts are stored" →
+     **Give permission**;
+  2. sets up their key vault.
+
+  New subscriber-only posts then go to their account. The API refuses all of
+  this under `NODE_ENV=production`.
+
 **Rollback** — Cloud Run keeps revisions:
 `gcloud run services update-traffic ffans-api --to-revisions=PRIOR_REVISION=100 --region=$REGION`
 (then reconcile `terraform.tfvars` back to the prior tag so the next apply
