@@ -327,3 +327,10 @@ Two project-side findings above are now resolved:
 
 - `canAccess` checks period end and tier ownership (PR #37).
 - `KeyGrantService` uses the same decision (`evaluateEntitlement`).
+
+On 2026-12-01 and 2026-12-02 the owner extended the waiver to steps 03 and 04
+under the same conditions: disabled, refused in production, synthetic data
+only, no live account or content migration and no destructive cleanup.
+Step 04's progress and rehearsal evidence are in
+[the migration rehearsal report](./spaces-migration-rehearsal.md). The
+waiver does not change either decision below: both stay DEFER.

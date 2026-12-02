@@ -32,6 +32,7 @@ import * as plc from "@did-plc/lib";
 import {
   AUDIENCE_SPACE_TYPE,
   createLexAudienceSpaceStore,
+  createLexSpaceBlobReader,
   createLexSpaceRepoPuller,
   createSigningKeyResolver,
   parseSpaceRef,
@@ -41,6 +42,7 @@ import {
   AudienceSpaceSyncer,
   LikeService,
   PrivateContentRepository,
+  SpacesMigrator,
 } from "@foryour-fans/content";
 import { atLexicons } from "@foryour-fans/lexicons";
 import {
@@ -500,5 +502,168 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
     expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).deletedAt).not.toBeNull();
     expect(await prisma.contentKey.count({ where: { subjectUri: row.sourceUri! } })).toBe(0);
     expect(await prisma.spaceRecordCopy.count({ where: { uri: row.sourceUri! } })).toBe(0);
+  });
+});
+
+describe("Spaces live: step 04b migration of legacy gated content", () => {
+  const WRAP_SECRET = "live-migration-wrap-secret";
+  const storage = new FakeObjectStorage();
+  let creatorId: string;
+  let migrator: SpacesMigrator;
+  let jobs = 0;
+  const asCreator = async (did: string) => {
+    if (did !== creatorDid) throw new Error(`no session for ${did}`);
+    return creatorSession;
+  };
+  const run = async () => (await migrator.run({ creatorDids: [creatorDid], jobId: `00000000-0000-4000-8000-${String(++jobs).padStart(12, "0")}` }))[0]!;
+  const item = (sourceId: string) =>
+    prisma.spacesMigrationItem.findFirstOrThrow({ where: { sourceId, migration: { creatorId } } });
+  const legacyPost = (text: string, opts: { tier?: boolean } = {}) =>
+    prisma.post.create({
+      data: { creatorId, text, visibility: opts.tier ? "TIER" : "SUBSCRIBERS", minimumTierId: opts.tier ? tierId : null },
+    });
+  /** The creator's records in a space, as a verified snapshot. */
+  const snapshot = async (spaceUri: string) => {
+    const pulled = await createLexSpaceRepoPuller({
+      getAgent: asCreator,
+      didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }),
+    }).pull({ spaceUri, authorityDid: creatorDid, repoDid: creatorDid, lookup: async () => null });
+    return pulled.type === "snapshot" ? pulled.records : [];
+  };
+
+  beforeAll(async () => {
+    creatorId = (await prisma.creator.findUniqueOrThrow({ where: { did: creatorDid } })).id;
+    await prisma.subscription.updateMany({ where: { tierId }, data: { status: "ACTIVE" } });
+    const readerOptions = { getAgent: asCreator, didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }) };
+    migrator = new SpacesMigrator(prisma, {
+      spaceStore: createLexAudienceSpaceStore(asCreator),
+      puller: createLexSpaceRepoPuller(readerOptions),
+      blobReader: createLexSpaceBlobReader(readerOptions),
+      crypto: {
+        generateContentKey,
+        encryptText,
+        encryptBytes,
+        wrapKey: (key) => wrapContentKey(key, WRAP_SECRET),
+        unwrapKey: (wrapped) => unwrapContentKey(wrapped, WRAP_SECRET),
+        decryptText: (payload, key) => decryptText(payload as Parameters<typeof decryptText>[0], key),
+        decryptBytes: (payload, key) => decryptBytes(payload as Parameters<typeof decryptBytes>[0], key),
+      },
+      managingApp,
+      sourceApp: "foryour.fans",
+      readMediaBytes: (key) => storage.getObjectBytes({ key }),
+      isEligible: () => true,
+      checkSession: async (did) => void (await asCreator(did)),
+      writeIntervalMs: 0,
+    });
+  });
+
+  afterAll(async () => {
+    await prisma.spacesCreatorMigration.deleteMany({ where: { creatorId } });
+    await prisma.spacesMigrationJournal.deleteMany({ where: { creatorId } });
+  });
+
+  it("dry run, then copies text, tier and image posts into spaces and verifies them against the PDS", async () => {
+    const text = await legacyPost("legacy subscribers body");
+    const tier = await legacyPost("legacy tier body", { tier: true });
+    const withImage = await legacyPost("legacy with image");
+    const bytes = new Uint8Array(Array.from({ length: 2048 }, (_, i) => i % 251));
+    const storageKey = `live-migration/${Date.now()}`;
+    storage.objects.set(storageKey, bytes);
+    const asset = await prisma.mediaAsset.create({
+      data: { creatorId, storageKey, mimeType: "image/png", size: bytes.length, status: "READY" },
+    });
+    await prisma.postMedia.create({ data: { postId: withImage.id, mediaAssetId: asset.id, sortOrder: 0 } });
+
+    const spacesBefore = await prisma.audienceSpace.count({ where: { creatorId } });
+    const [dry] = await migrator.plan([creatorDid]);
+    expect(dry).toMatchObject({ state: "LEGACY", posts: { legacy: 3 }, plan: { create: 4 } });
+    expect(await prisma.audienceSpace.count({ where: { creatorId } })).toBe(spacesBefore);
+    expect(await prisma.spacesCreatorMigration.count({ where: { creatorId } })).toBe(0);
+
+    const report = await run();
+    expect(report).toMatchObject({ state: "VERIFIED", written: 4, verified: 4, verifyMismatches: 0, unexpectedRecords: 0 });
+
+    // The copies are on the PDS, in the right spaces, and the media blob
+    // decrypts to the original bytes through the real getBlob.
+    const tierItem = await item(tier.id);
+    const tierSpace = await prisma.audienceSpace.findUniqueOrThrow({ where: { id: tierItem.audienceSpaceId! } });
+    expect(tierSpace).toMatchObject({ audience: "TIER", minimumTierId: tierId });
+    const tierRecords = await snapshot(tierSpace.spaceUri);
+    expect(tierRecords.map((r) => r.cid)).toContain(tierItem.targetCid);
+    const mediaItem = await item(asset.id);
+    const mediaSpace = await prisma.audienceSpace.findUniqueOrThrow({ where: { id: mediaItem.audienceSpaceId! } });
+    const blob = await createLexSpaceBlobReader({ getAgent: asCreator, didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }) }).getBlob({
+      spaceUri: mediaSpace.spaceUri,
+      authorityDid: creatorDid,
+      repoDid: creatorDid,
+      cid: mediaItem.blobCid!,
+    });
+    const mediaRecord = (await snapshot(mediaSpace.spaceUri)).find((r) => r.cid === mediaItem.targetCid)!;
+    const iv = (mediaRecord.value.encryption as { iv: string }).iv;
+    const plain = decryptBytes(
+      { algorithm: "AES-256-GCM", iv, ciphertext: Buffer.from(blob).toString("base64") },
+      unwrapContentKey(mediaItem.wrappedKey!, WRAP_SECRET),
+    );
+    expect(Buffer.from(plain).equals(Buffer.from(bytes))).toBe(true);
+
+    // An entitled fan's client can sync the staged copy (the space admits
+    // them); nothing in our DB points at it yet.
+    const subsSpace = await prisma.audienceSpace.findUniqueOrThrow({ where: { id: (await item(text.id)).audienceSpaceId! } });
+    const fanReaderForSubs = SpaceReader.openSpace(atLexicons.fans.foryour.audience, SpaceRef.parse(subsSpace.spaceUri), {
+      didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }),
+      delegationTokenProvider: delegationTokenProviderFor(fanSession),
+      clientAttestationProvider: clientAttestationProviderFor(clientId, attestationSigner),
+    });
+    const seen: string[] = [];
+    for await (const r of fanReaderForSubs.allRecords()) seen.push(r.cid.toString());
+    expect(seen).toContain((await item(text.id)).targetCid);
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: text.id } })).toMatchObject({
+      text: "legacy subscribers body",
+      isAuthoritative: true,
+      sourceUri: null,
+    });
+
+    // Rerun: nothing to write.
+    expect(await run()).toMatchObject({ state: "VERIFIED", written: 0 });
+  });
+
+  it("follows an edit, a delete, and an outside delete of a copy", async () => {
+    const edited = await legacyPost("before edit");
+    const deleted = await legacyPost("to be deleted");
+    const tampered = await legacyPost("copy deleted elsewhere");
+    expect(await run()).toMatchObject({ state: "VERIFIED", written: 3 });
+
+    await prisma.post.update({ where: { id: edited.id }, data: { text: "after edit" } });
+    await prisma.post.update({ where: { id: deleted.id }, data: { deletedAt: new Date() } });
+    const t = await item(tampered.id);
+    const space = await prisma.audienceSpace.findUniqueOrThrow({ where: { id: t.audienceSpaceId! } });
+    await createLexAudienceSpaceStore(asCreator).deleteSpaceRecord(creatorDid, space.spaceUri, {
+      collection: "fans.foryour.post",
+      rkey: t.targetRkey!,
+    });
+
+    // This pass rewrites the edit, removes the delete, and catches the
+    // missing copy at verification.
+    const pass = await run();
+    expect(pass).toMatchObject({ written: 1, removed: 1, verifyMismatches: 1, state: "COPYING" });
+    expect(await item(deleted.id)).toMatchObject({ state: "REMOVED" });
+    const records = (await snapshot(space.spaceUri)).map((r) => r.rkey);
+    expect(records).not.toContain((await item(deleted.id)).targetRkey);
+
+    expect(await run()).toMatchObject({ state: "VERIFIED", written: 1 });
+    expect((await snapshot(space.spaceUri)).map((r) => r.rkey)).toContain(t.targetRkey);
+  });
+
+  it("removing a copy that is already gone from the PDS succeeds", async () => {
+    const p = await legacyPost("gone twice");
+    await run();
+    const i = await item(p.id);
+    const space = await prisma.audienceSpace.findUniqueOrThrow({ where: { id: i.audienceSpaceId! } });
+    const store = createLexAudienceSpaceStore(asCreator);
+    await store.deleteSpaceRecord(creatorDid, space.spaceUri, { collection: "fans.foryour.post", rkey: i.targetRkey! });
+    await prisma.post.update({ where: { id: p.id }, data: { deletedAt: new Date() } });
+    const pass = await run();
+    expect(pass.removed).toBe(1);
+    expect(await item(p.id)).toMatchObject({ state: "REMOVED", attempts: 0 });
   });
 });

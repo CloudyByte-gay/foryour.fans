@@ -42,3 +42,6 @@ export {
 export type { IncludedPostMediaRow, PostMediaInput, PostMediaRef } from "./media.js";
 export { AudienceSpaceSyncer, SpaceSyncConflictError } from "./spaceSync.js";
 export type { AudienceSpaceSyncerDeps, SpaceSyncResult } from "./spaceSync.js";
+export { ensureAudienceSpace } from "./audienceSpaces.js";
+export { SpacesMigrator } from "./spacesMigration.js";
+export type { CreatorMigrationReport, MigrationCrypto, PostClass, SpacesMigratorDeps } from "./spacesMigration.js";

@@ -77,15 +77,38 @@ export interface LexSpaceRepoPullerOptions {
   didResolver?: SpaceReader.Options["didResolver"];
 }
 
+/**
+ * Reads a blob referenced by a record in a space repo (step 04 migration
+ * verification reads back exactly what it uploaded).
+ */
+export interface SpaceBlobReader {
+  getBlob(params: { spaceUri: string; authorityDid: string; repoDid: string; cid: string; signal?: AbortSignal }): Promise<Uint8Array>;
+}
+
+async function openAudienceSpace(options: LexSpaceRepoPullerOptions, spaceUri: string, authorityDid: string) {
+  return SpaceReader.openSpace(audienceSpace, SpaceRef.parse(spaceUri), {
+    delegationTokenProvider: delegationTokenProviderFor(await options.getAgent(authorityDid)),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.didResolver ? { didResolver: options.didResolver } : {}),
+  });
+}
+
+/** The real blob reader, over `SpaceReader.getBlob`, which checks the bytes against the CID. */
+export function createLexSpaceBlobReader(options: LexSpaceRepoPullerOptions): SpaceBlobReader {
+  return {
+    async getBlob({ spaceUri, authorityDid, repoDid, cid, signal }) {
+      const reader = await openAudienceSpace(options, spaceUri, authorityDid);
+      const response = await reader.getBlob({ repo: repoDid as `did:${string}:${string}`, cid, signal });
+      return new Uint8Array(response.body as Uint8Array);
+    },
+  };
+}
+
 /** The real puller, over `SpaceReader.pullRepo` (@atproto/lex-space 0.1.0). */
 export function createLexSpaceRepoPuller(options: LexSpaceRepoPullerOptions): SpaceRepoPuller {
   return {
     async pull({ spaceUri, authorityDid, repoDid, head, lookup, signal }) {
-      const reader = SpaceReader.openSpace(audienceSpace, SpaceRef.parse(spaceUri), {
-        delegationTokenProvider: delegationTokenProviderFor(await options.getAgent(authorityDid)),
-        ...(options.fetch ? { fetch: options.fetch } : {}),
-        ...(options.didResolver ? { didResolver: options.didResolver } : {}),
-      });
+      const reader = await openAudienceSpace(options, spaceUri, authorityDid);
       const cidLookup = async (collection: string, rkey: string) => {
         const cid = await lookup(collection, rkey);
         return cid ? parseCid(cid) : null;
