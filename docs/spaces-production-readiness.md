@@ -353,8 +353,11 @@ record. Fixed in 05d.
      now needs only `CREATOR_OWNED_PDS_ENABLED` and `CONTENT_KEY_WRAP_SECRET`.
      The production refusal of `ATPROTO_SPACES_ENABLED` stays until step 06
      is authorized with a GO.
-  10. **Lifecycle not handled:** `SpaceDeleted`, policy drift, orphaned empty
-      spaces, and retirement (deleting retained snapshots and legacy copies).
+  10. **Lifecycle:** handled in code by step 06c: `SpaceDeleted`,
+      `SpaceNotFound`, policy drift, orphaned empty spaces. On PDS 0.6.1 a
+      deletion reads as `SpaceNotFound`, so it needs an operator to confirm.
+      Still open: retirement (deleting retained snapshots and legacy copies),
+      and alerting on lifecycle issues.
   11. **Independent product blockers** unrelated to Spaces: no real payment
       or payout processor, age verification and KYC vendors
       (docs/final-architecture.md).

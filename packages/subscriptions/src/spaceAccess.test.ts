@@ -252,6 +252,20 @@ describe("evaluateSpaceAccess", () => {
     });
   });
 
+  it("denies a space its authority deleted (step 06c), even to the authority", async () => {
+    const creator = await makeCreator();
+    const fan = await makeFan();
+    await subscribe(fan.id, creator, "ACTIVE");
+    const space = await subscribersSpace(creator);
+    await prisma.audienceSpace.update({ where: { id: space.id }, data: { status: "DELETED" } });
+    for (const repoDid of [fan.did, creator.did]) {
+      expect(await evaluateSpaceAccess(prisma, params(space.spaceUri, creator.did, { repoDid }))).toMatchObject({
+        read: false,
+        write: false,
+      });
+    }
+  });
+
   it("denies a subscriber of a different creator", async () => {
     const creator = await makeCreator();
     const other = await makeCreator();

@@ -67,7 +67,7 @@ From the readiness report. Production rollout needs 1–3 closed at minimum.
 | 7 | Video over 5 MB | Open; such items are held back and stay private |
 | 8 | Restore, rebuild-without-legacy and PDS-migration rehearsals | Open |
 | 9 | Spaces content coupled to the public-repo gated PoC | **Closed in code (06a)** |
-| 10 | Lifecycle: `SpaceDeleted`, policy drift, retirement | Open |
+| 10 | Lifecycle: `SpaceDeleted`, policy drift, retirement | **Mostly closed in code (06c)**; retirement and alerting open |
 | 11 | Payments, payouts, age verification, KYC | Open (see above) |
 
 ## Prepared in step 06

@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   audienceSpaceUri,
   spaceRecordUri,
+  type AudienceSpaceAdmin,
+  type AudienceSpaceInspection,
   type AudienceSpaceStore,
   type SpaceBlobReader,
   type SpaceRepoHead,
@@ -70,6 +72,57 @@ export class FakeSpaceStore implements AudienceSpaceStore {
     const uri = spaceRecordUri(spaceUri, did, collection, rkey);
     this.records.delete(uri);
     this.cids.delete(uri);
+  };
+}
+
+/**
+ * In-memory AudienceSpaceAdmin over a FakeSpaceStore. Tests steer it with
+ * `deleted`, `notFound`, `policies` and `failWith`.
+ */
+export class FakeSpaceAdmin implements AudienceSpaceAdmin {
+  readonly deleted = new Set<string>();
+  readonly notFound = new Set<string>();
+  /** Overrides the policy a space reports (default: managedspace naming its managingApp). */
+  readonly policies = new Map<string, { type: string; managingApp?: string; publishPolicy?: boolean }>();
+  /** Spaces on the PDS with no repo in them (never written). */
+  readonly empty = new Set<string>();
+  failWith: Error | null = null;
+  restoreCalls = 0;
+  deleteCalls = 0;
+
+  constructor(private readonly store: FakeSpaceStore) {}
+
+  inspect = async (_did: string, spaceUri: string): Promise<AudienceSpaceInspection> => {
+    if (this.failWith) throw this.failWith;
+    if (this.deleted.has(spaceUri)) return { state: "deleted" };
+    if (this.notFound.has(spaceUri) || !this.store.spaces.has(spaceUri)) return { state: "not-found" };
+    const override = this.policies.get(spaceUri);
+    if (override && override.type !== "managedspace") return { state: "ok", policy: { type: override.type } };
+    return {
+      state: "ok",
+      policy: {
+        type: "managedspace",
+        managingApp: override?.managingApp ?? this.store.spaces.get(spaceUri)!.managingApp,
+        publishPolicy: override?.publishPolicy ?? false,
+      },
+    };
+  };
+
+  listOwned = async (did: string) =>
+    [...this.store.spaces.entries()]
+      .filter(([uri, s]) => s.did === did && !this.deleted.has(uri))
+      .map(([spaceUri]) => ({ spaceUri, hasRepo: !this.empty.has(spaceUri) && [...this.store.records.keys()].some((r) => r.startsWith(`${spaceUri}/`)) }));
+
+  restorePolicy = async (_did: string, spaceUri: string, managingApp: string) => {
+    this.restoreCalls++;
+    this.policies.delete(spaceUri);
+    this.store.spaces.get(spaceUri)!.managingApp = managingApp;
+  };
+
+  deleteSpace = async (_did: string, spaceUri: string) => {
+    this.deleteCalls++;
+    this.store.spaces.delete(spaceUri);
+    this.deleted.add(spaceUri);
   };
 }
 

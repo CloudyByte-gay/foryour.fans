@@ -298,11 +298,11 @@ Evidence: 12 unit tests (`spaceSync.test.ts`, a fake puller that diffs through `
 - ~~The worker shares creator OAuth sessions with the API, and token refresh only has an in-process lock.~~ Fixed in step 04a (#47): every entrypoint passes `createRedisRequestLock`.
 - Polling only: no `notifySpaceUpdate` registration, so freshness is the poll interval.
 - Only the creator's repo is synced. Fans never write into the space today.
-- `SpaceNotFound` or a deleted space is logged as a failed pull, not handled (lifecycle, below).
+- ~~`SpaceNotFound` or a deleted space is logged as a failed pull, not handled.~~ Handled in step 06c; see [Space lifecycle](#space-lifecycle-step-06c).
 - The creator `space:` scope is only declared; a real creator session will get
   403 from the PDS until the re-consent flow (step 05) grants it. The live
   test uses a password session, which has full access.
-- No retry or cleanup for an orphaned empty space after a failed row insert.
+- ~~No retry or cleanup for an orphaned empty space after a failed row insert.~~ Step 06c lists them and deletes empty ones on request.
 
 ## Step 05a: serving space posts to entitled viewers
 
@@ -374,6 +374,69 @@ step 05 forbids:
   production stays **DEFER** with the gaps listed in
   [the readiness review](./spaces-production-readiness.md#decision).
 
+## Space lifecycle (step 06c)
+
+`SpaceLifecycle` (packages/content `spaceLifecycle.ts`) checks each ACTIVE
+audience space with `getSpace`, through the creator's session, at the start of
+every sync worker pass. It records the answer on the row (`lifecycleIssue`,
+`lifecycleIssueSince`, `lifecycleCheckedAt`).
+
+| PDS answer | What we do |
+|---|---|
+| managedspace naming us, unpublished | `ok`; any open issue is cleared |
+| `SpaceDeleted` | Recorded. If it is still the answer after `ATPROTO_SPACES_DELETE_CONFIRM_SECONDS` (default 1 h), we drop our copy (below) |
+| `SpaceNotFound` | Flagged only. Never dropped automatically |
+| Another `managingApp`, a published policy, or another policy type | Flagged as `policy-drift` / `policy-type`. The creator may mean it |
+| Anything else (network, 5xx) | Nothing changes but `lifecycleCheckedAt` |
+
+**Dropping our copy** follows the sync worker's rule for a deleted record,
+in one transaction:
+- the space's posts are soft-deleted and their body cache cleared;
+- the post and media keys are deleted;
+- media space pointers are cleared;
+- sync state is removed;
+- the space becomes `DELETED`.
+
+`DELETED` frees the audience slot, so the next gated post gets a new space.
+`checkAccess` denies the old URI, even to the creator. Rows are soft-deleted,
+not erased, and app object storage is untouched.
+
+**Live finding (PDS 0.6.1):** after `deleteSpace`, `getSpace` answers
+`SpaceNotFound`, not `SpaceDeleted`. `SpaceDeleted` only comes from a
+notification registration (`authorizeSpaceSync` with a notify endpoint),
+which we don't make yet (gap 5). `SpaceNotFound` is also what a creator who
+moved PDS without their spaces would get. So on this PDS a deletion is
+flagged, and an operator drops the copy after checking:
+
+```sh
+pnpm --filter @foryour-fans/api spaces:lifecycle --creators did:plc:...   # report + orphans
+... --confirm-deleted at:space/... [--execute]   # re-check, then drop our copy
+... --restore-policy at:space/... [--execute]    # put back managedspace naming us
+... --delete-orphans [--execute]                 # delete orphans never written to
+```
+
+Every repair is a dry run without `--execute`. `--restore-policy` on a
+`policy-type` space replaces that policy, so its state (e.g. a member list)
+is lost.
+
+**Orphans:** a space created on the PDS whose row insert then failed.
+`listSpaces` (filtered to the creator and our space type) finds them. Only
+those where the creator has no repo, meaning nothing was ever written, are
+deleted.
+
+**Tested:**
+- unit, against the fakes (`spaceLifecycle.test.ts`, 12 tests);
+- live, on PDS 0.6.1: inspect, drift and restore, orphan emptiness, and delete → not-found → confirm → drop;
+- `checkAccess` denying a DELETED space.
+
+**Not verified:** that the creator's OAuth `space:` grant (`read` plus
+`manage` create/update/delete) satisfies `getSpace` and `listSpaces` on a
+real OAuth session. The live suite uses a password session. Reading the PDS
+source, OAuth goes through `assertSpace`, which these grants cover.
+
+**Not built:** retirement (deleting retained snapshots and legacy copies), and
+alerting on open lifecycle issues beyond the worker's warn log.
+
 ## Not done in step 02 (blockers for step 03 and production)
 
 - **Live checks still missing:**
@@ -382,7 +445,7 @@ step 05 forbids:
   - a second independent PDS instance and a third-party beta host;
   - expiry and push revocation timing.
 - ~~No space creation~~ Step 03 creates spaces on first gated post. Still no
-  lifecycle handling (`SpaceDeleted`, policy drift).
+  lifecycle handling (`SpaceDeleted`, policy drift). Built in step 06c.
 - ~~No space-type Lexicon~~ Added in step 03.
 - ~~Unused flags~~ Step 03 uses the cohort and supported hosts to route storage.
 - **No push revocation.** `notifyCredentialsRevoked` is not sent, so revocation

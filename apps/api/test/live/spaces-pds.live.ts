@@ -31,10 +31,12 @@ import { createDidResolver } from "@atproto-labs/did-resolver";
 import * as plc from "@did-plc/lib";
 import {
   AUDIENCE_SPACE_TYPE,
+  createLexAudienceSpaceAdmin,
   createLexAudienceSpaceStore,
   createLexSpaceBlobReader,
   createLexSpaceRepoPuller,
   createSigningKeyResolver,
+  nextTid,
   parseSpaceRef,
 } from "@foryour-fans/atproto";
 import {
@@ -42,6 +44,7 @@ import {
   AudienceSpaceSyncer,
   LikeService,
   PrivateContentRepository,
+  SpaceLifecycle,
   SpacesMigrator,
   spacesRoutingFor,
 } from "@foryour-fans/content";
@@ -731,5 +734,77 @@ describe("Spaces live: step 04b migration of legacy gated content", () => {
 
     // The copy job picks the creator up again from the restored legacy rows.
     expect(await run()).toMatchObject({ state: "VERIFIED", unexpectedRecords: 0 });
+  });
+});
+
+describe("Spaces live: step 06c space lifecycle on the real PDS", () => {
+  const asCreator = async (did: string) => {
+    if (did !== creatorDid) throw new Error(`no session for ${did}`);
+    return creatorSession;
+  };
+  const admin = createLexAudienceSpaceAdmin(asCreator);
+  const store = createLexAudienceSpaceStore(asCreator);
+
+  it("inspects a healthy space, sees drift, and restores our policy", async () => {
+    const { spaceUri } = await store.createAudienceSpace(creatorDid, { managingApp, skey: nextTid() });
+    expect(await admin.inspect(creatorDid, spaceUri)).toEqual({
+      state: "ok",
+      policy: { type: "managedspace", managingApp, publishPolicy: false },
+    });
+    await admin.restorePolicy(creatorDid, spaceUri, "did:web:someone-else.test#other_app");
+    expect(await admin.inspect(creatorDid, spaceUri)).toMatchObject({
+      state: "ok",
+      policy: { managingApp: "did:web:someone-else.test#other_app" },
+    });
+    await admin.restorePolicy(creatorDid, spaceUri, managingApp);
+    expect(await admin.inspect(creatorDid, spaceUri)).toMatchObject({ state: "ok", policy: { managingApp } });
+  });
+
+  it("lists an orphan as empty until something is written to it", async () => {
+    const { spaceUri } = await store.createAudienceSpace(creatorDid, { managingApp, skey: nextTid() });
+    expect((await admin.listOwned(creatorDid)).find((s) => s.spaceUri === spaceUri)).toEqual({ spaceUri, hasRepo: false });
+    await store.putSpaceRecord(creatorDid, spaceUri, {
+      collection: "fans.foryour.post",
+      rkey: nextTid(),
+      record: { text: "", visibility: "subscribers", createdAt: new Date().toISOString() },
+    });
+    expect((await admin.listOwned(creatorDid)).find((s) => s.spaceUri === spaceUri)).toEqual({ spaceUri, hasRepo: true });
+  });
+
+  it("a deleted space reads as SpaceNotFound on PDS 0.6.1: flagged, then dropped on operator confirmation", async () => {
+    const creatorId = (await prisma.creator.findUniqueOrThrow({ where: { did: creatorDid } })).id;
+    await prisma.audienceSpace.updateMany({ where: { creatorId, status: "ACTIVE" }, data: { status: "RETIRED" } });
+    const repo = new AtprotoSpacesContentRepository(prisma, {
+      publishAtRecord: fakePublishAtRecord().publish,
+      deleteAtRecord: fakeDeleteAtRecord().del,
+      readAtRecord: fakeReadAtRecord,
+      listAtRecords: async () => ({ records: [] }),
+      crypto: { generateContentKey, encryptText, encryptBytes, wrapKey: (key) => wrapContentKey(key, LIVE_WRAP_SECRET) },
+      config: { sourceApp: "foryour.fans", gatedContentEnabled: false },
+      spaceStore: store,
+      managingApp,
+      isSpacesCreator: () => true,
+      readMediaBytes: (key) => liveStorage.getObjectBytes({ key }),
+    });
+    const post = await repo.createPost({ creatorId, visibility: "SUBSCRIBERS", text: "about to vanish" });
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId, status: "ACTIVE" } });
+
+    await admin.deleteSpace(creatorDid, space.spaceUri);
+    // getSpace answers SpaceNotFound for a deleted space, not SpaceDeleted
+    // (that only comes from a notification registration).
+    expect(await admin.inspect(creatorDid, space.spaceUri)).toEqual({ state: "not-found" });
+
+    const lifecycle = new SpaceLifecycle(prisma, { admin, managingApp, confirmMs: 0 });
+    expect((await lifecycle.checkSpace(space)).outcome).toBe("not-found");
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).deletedAt).toBeNull();
+    expect(await lifecycle.confirmDeleted(space.spaceUri, { execute: true })).toMatchObject({
+      now: "dropped",
+      dropped: { posts: 1, keys: 1 },
+    });
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).deletedAt).not.toBeNull();
+    expect(await prisma.audienceSpace.findUniqueOrThrow({ where: { id: space.id } })).toMatchObject({ status: "DELETED" });
+    expect(await prisma.contentKey.count({ where: { postId: post.id } })).toBe(0);
+    // Gone from the PDS listing too.
+    expect((await admin.listOwned(creatorDid)).map((s) => s.spaceUri)).not.toContain(space.spaceUri);
   });
 });
