@@ -162,7 +162,7 @@ export function PostArticle({
 
       {view.visibility !== "PUBLIC" && (
         <p className="mt-8 border-t border-border pt-4 text-xs text-muted">
-          This post is only on foryour.fans — it is not published to Bluesky's network.
+          This post isn&rsquo;t published publicly or to Bluesky&rsquo;s network. Only people with access can see it.
         </p>
       )}
 
