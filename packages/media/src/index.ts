@@ -40,10 +40,16 @@ export {
   KEY_EXPORT_VERSION,
   KeyExportError,
   createKeyExport,
+  generateRecoveryKeyPair,
   headerAad,
   openKeyExport,
+  openRecoveryKey,
   passphraseIdentity,
   passphraseRecipient,
+  RECOVERY_KEY_FORMAT,
+  recoveryKeyIdentity,
+  recoveryKeyRecipient,
+  sealRecoveryKey,
 } from "./keyExport.js";
 export type {
   ExportedContentKey,
@@ -51,4 +57,6 @@ export type {
   KeyExportIdentity,
   KeyExportRecipient,
   KeyExportStanza,
+  RecoveryKeyPair,
+  SealedRecoveryKey,
 } from "./keyExport.js";
