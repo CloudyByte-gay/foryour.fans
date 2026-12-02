@@ -230,11 +230,15 @@ describe("loadEnv atproto Spaces flags", () => {
       const env = loadEnv({ ...REQUIRED });
       expect(env.ATPROTO_SPACES_SYNC_INTERVAL_SECONDS).toBe(300);
       expect(env.ATPROTO_SPACES_SYNC_GRACE_SECONDS).toBe(600);
+      expect(env.ATPROTO_SPACES_DELETE_CONFIRM_SECONDS).toBe(3600);
     });
 
     it("refuses an interval under 30 s or a grace period under 60 s", () => {
       expect(() => loadEnv({ ...REQUIRED, ATPROTO_SPACES_SYNC_INTERVAL_SECONDS: "5" })).toThrow(
         /ATPROTO_SPACES_SYNC_INTERVAL_SECONDS/,
+      );
+      expect(() => loadEnv({ ...REQUIRED, ATPROTO_SPACES_DELETE_CONFIRM_SECONDS: "60" })).toThrow(
+        /ATPROTO_SPACES_DELETE_CONFIRM_SECONDS/,
       );
       expect(() => loadEnv({ ...REQUIRED, ATPROTO_SPACES_SYNC_GRACE_SECONDS: "0" })).toThrow(
         /ATPROTO_SPACES_SYNC_GRACE_SECONDS/,

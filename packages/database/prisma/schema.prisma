@@ -733,6 +733,8 @@ model IndexedTier {
 enum AudienceSpaceStatus {
   ACTIVE
   RETIRED
+  /// The authority deleted the space (step 06c); our copy was dropped.
+  DELETED
 }
 
 /// The trusted mapping from a creator's permissioned space (atproto Spaces,
@@ -765,6 +767,13 @@ model AudienceSpace {
   managingApp String
 
   status AudienceSpaceStatus @default(ACTIVE)
+
+  /// Step 06c lifecycle check: an open issue ("deleted" awaiting
+  /// confirmation, "not-found", "policy-drift", "policy-type"), since when,
+  /// and when the space was last checked.
+  lifecycleIssue      String?
+  lifecycleIssueSince DateTime?
+  lifecycleCheckedAt  DateTime?
 
   repoSyncs      SpaceRepoSync[]
   migrationItems SpacesMigrationItem[]

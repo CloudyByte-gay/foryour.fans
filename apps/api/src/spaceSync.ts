@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { safeFetchWrap } from "@atproto-labs/fetch-node";
 import {
+  createLexAudienceSpaceAdmin,
   createLexSpaceRepoPuller,
   createOAuthClient,
   creatorSpacesScope,
@@ -8,7 +9,7 @@ import {
   OAUTH_REFRESH_LOCK_PREFIX,
 } from "@foryour-fans/atproto";
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
-import { AudienceSpaceSyncer } from "@foryour-fans/content";
+import { AudienceSpaceSyncer, SpaceLifecycle } from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
 import { createRedisRequestLock, getRedisClient } from "@foryour-fans/shared";
 import pino from "pino";
@@ -21,6 +22,11 @@ import { loadEnv } from "./config/env.js";
  *
  *   --once   run one pass and exit
  *   --full   re-read every repo in full and re-apply every record (rebuild)
+ *
+ * Each pass first checks every space's lifecycle (step 06c): a space its
+ * authority deleted, confirmed after ATPROTO_SPACES_DELETE_CONFIRM_SECONDS,
+ * has our copy dropped; SpaceNotFound and policy drift are only flagged
+ * (`pnpm spaces:lifecycle` reports and repairs them).
  *
  * Does nothing unless ATPROTO_SPACES_CONTENT_ENABLED, which production
  * refuses. Syncs only the cohort (ATPROTO_SPACES_CREATOR_DIDS) on supported
@@ -63,6 +69,13 @@ const syncer = new AudienceSpaceSyncer(prisma, {
   log: (level, message, context) => log[level](context, message),
 });
 
+const lifecycle = new SpaceLifecycle(prisma, {
+  admin: createLexAudienceSpaceAdmin((did) => oauthClient.restore(did)),
+  managingApp: env.ATPROTO_SPACES_MANAGING_APP!,
+  confirmMs: env.ATPROTO_SPACES_DELETE_CONFIRM_SECONDS * 1000,
+  log: (level, message, context) => log[level](context, message),
+});
+
 /** The cohort creators whose PDS host we have probed. */
 async function eligibleCreatorDids(): Promise<string[]> {
   if (env.ATPROTO_SPACES_CREATOR_DIDS.length === 0) return [];
@@ -76,7 +89,14 @@ async function eligibleCreatorDids(): Promise<string[]> {
 }
 
 async function pass(): Promise<void> {
-  const results = await syncer.syncAll({ creatorDids: await eligibleCreatorDids(), full });
+  const creatorDids = await eligibleCreatorDids();
+  // Lifecycle first, so a space whose copy was just dropped isn't pulled.
+  const checks = await lifecycle.checkAll({ creatorDids });
+  const issues = checks.filter((c) => c.outcome !== "ok");
+  if (issues.length > 0) {
+    log.warn({ issues: issues.map((c) => ({ outcome: c.outcome, error: c.error })) }, "space lifecycle issues");
+  }
+  const results = await syncer.syncAll({ creatorDids, full });
   const failed = results.filter((r) => !r.ok);
   log.info(
     {

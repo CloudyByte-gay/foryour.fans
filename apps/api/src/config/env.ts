@@ -169,6 +169,12 @@ const envSchema = z
      */
     ATPROTO_SPACES_SYNC_INTERVAL_SECONDS: z.coerce.number().int().min(30).default(300),
     ATPROTO_SPACES_SYNC_GRACE_SECONDS: z.coerce.number().int().min(60).default(600),
+    /**
+     * Spaces step 06c: how long a space must keep answering `SpaceDeleted`
+     * before the sync worker drops our copy of it (packages/content
+     * spaceLifecycle.ts). One answer could be a host fault.
+     */
+    ATPROTO_SPACES_DELETE_CONFIRM_SECONDS: z.coerce.number().int().min(600).default(3600),
 
     /**
      * Phase 15 (Production Hardening) — closes a gap `prompts/security-hardening.md`
