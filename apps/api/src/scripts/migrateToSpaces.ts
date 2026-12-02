@@ -10,7 +10,12 @@ import {
   OAUTH_REFRESH_LOCK_PREFIX,
 } from "@foryour-fans/atproto";
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
-import { SpacesMigrator, type CreatorMigrationReport } from "@foryour-fans/content";
+import {
+  SpacesMigrator,
+  type CreatorMigrationReport,
+  type CutoverReport,
+  type RollbackReport,
+} from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
 import {
   decryptBytes,
@@ -36,6 +41,11 @@ import { loadEnv } from "../config/env.js";
  *   ... --execute               provision, copy, remove stale copies, verify
  *   ... --execute --job <id>    record this run under an existing job id
  *   ... --retry-failed          also retry items that hit the attempt limit
+ *   ... --cutover [--execute]   switch VERIFIED creators to their spaces
+ *                               (fenced; without --execute: readiness only)
+ *   ... --rollback [--execute]  back to the private legacy path; before
+ *                               cutover, removes the staged copies (without
+ *                               --execute: every check, no fence, no writes)
  *
  * Creators must be named explicitly and be in the Spaces cohort
  * (ATPROTO_SPACES_CREATOR_DIDS) on a supported host. Refused unless
@@ -50,16 +60,21 @@ const log = pino({ level: env.NODE_ENV === "test" ? "silent" : env.LOG_LEVEL }, 
 interface Args {
   creators: string[];
   execute: boolean;
+  mode: "copy" | "cutover" | "rollback";
   jobId?: string;
   retryFailed: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { creators: [], execute: false, retryFailed: false };
+  const args: Args = { creators: [], execute: false, retryFailed: false, mode: "copy" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--execute") args.execute = true;
     else if (a === "--retry-failed") args.retryFailed = true;
+    else if (a === "--cutover" || a === "--rollback") {
+      if (args.mode !== "copy") throw new Error("Choose one of --cutover and --rollback");
+      args.mode = a === "--cutover" ? "cutover" : "rollback";
+    }
     else if (a === "--creators") args.creators = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--job") args.jobId = argv[++i];
     else throw new Error(`Unknown argument: ${a}`);
@@ -136,6 +151,7 @@ const migrator = new SpacesMigrator(prisma, {
 });
 
 async function main(): Promise<number> {
+  if (args.mode !== "copy") return switchMode(args.mode);
   if (!args.execute) {
     const reports = await migrator.plan(args.creators);
     print({ mode: "dry-run", reports });
@@ -169,7 +185,31 @@ async function main(): Promise<number> {
   }
 }
 
-function print(output: { mode: string; jobId?: string; reports: CreatorMigrationReport[] }): void {
+/** Cutover or rollback, creator by creator; a dry run unless --execute. */
+async function switchMode(mode: "cutover" | "rollback"): Promise<number> {
+  const dryRun = !args.execute;
+  const job = dryRun
+    ? null
+    : await prisma.spacesMigrationJob.create({
+        data: { creatorDids: args.creators, options: { mode }, status: "RUNNING" },
+      });
+  const jobId = job?.id ?? "00000000-0000-0000-0000-000000000000";
+  const reports: Array<CutoverReport | RollbackReport> = [];
+  for (const did of args.creators) {
+    reports.push(mode === "cutover" ? await migrator.cutover(did, { jobId, dryRun }) : await migrator.rollback(did, { jobId, dryRun }));
+  }
+  const ok = reports.every((r) => r.outcome === (dryRun ? "ready" : mode === "cutover" ? "cut-over" : "rolled-back"));
+  if (job) {
+    await prisma.spacesMigrationJob.update({
+      where: { id: job.id },
+      data: { status: ok ? "FINISHED" : "FAILED", summary: reports as object[], finishedAt: new Date() },
+    });
+  }
+  print({ mode: dryRun ? `${mode}-dry-run` : mode, ...(job ? { jobId: job.id } : {}), reports });
+  return ok ? 0 : 2;
+}
+
+function print(output: { mode: string; jobId?: string; reports: Array<CreatorMigrationReport | CutoverReport | RollbackReport> }): void {
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
 }
 

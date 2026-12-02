@@ -832,11 +832,16 @@ model SpaceRecordCopy {
 
 /// Spaces step 04 (docs/spaces-migration-rehearsal.md): where a creator is in
 /// the runbook's migration of existing gated content into audience spaces.
-/// No row = LEGACY (never migrated). Only COPYING, VERIFIED and BLOCKED are
-/// written by the step 04b job; the rest are for cutover and rollback.
+/// No row = LEGACY (never migrated). The copy job (04b) writes COPYING,
+/// VERIFIED and BLOCKED; cutover and rollback (04c) write CUTTING_OVER,
+/// SPACES_PRIMARY and ROLLING_BACK. CUTTING_OVER and ROLLING_BACK fence the
+/// creator's writes (see the journal trigger). RETIRED is not written yet.
 enum SpacesMigrationState {
   COPYING
   VERIFIED
+  /// Fenced: writes to the creator's posts and media fail in the database
+  /// while the cutover drains, verifies and switches (step 04c).
+  CUTTING_OVER
   SPACES_PRIMARY
   ROLLING_BACK
   BLOCKED
@@ -865,20 +870,23 @@ model SpacesMigrationJob {
 /// A creator's migration (one per creator). `journalCursor` is the last
 /// SpacesMigrationJournal id this migration has reconciled.
 model SpacesCreatorMigration {
-  id            String               @id @default(uuid()) @db.Uuid
-  creatorId     String               @unique @db.Uuid
-  creator       Creator              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
-  state         SpacesMigrationState @default(COPYING)
-  blockedReason String?
-  journalCursor BigInt               @default(0)
-  lastJobId     String?              @db.Uuid
-  lastError     String?
-  verifiedAt    DateTime?
-  cutoverAt     DateTime?
-  createdAt     DateTime             @default(now())
-  updatedAt     DateTime             @updatedAt
+  id               String               @id @default(uuid()) @db.Uuid
+  creatorId        String               @unique @db.Uuid
+  creator          Creator              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  state            SpacesMigrationState @default(COPYING)
+  blockedReason    String?
+  journalCursor    BigInt               @default(0)
+  lastJobId        String?              @db.Uuid
+  lastError        String?
+  verifiedAt       DateTime?
+  cutoverAt        DateTime?
+  /// The journal id at cutover: rollback reports the changes made since.
+  cutoverJournalId BigInt?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
 
-  items SpacesMigrationItem[]
+  items     SpacesMigrationItem[]
+  snapshots SpacesMigrationSnapshot[]
 
   @@map("spaces_creator_migrations")
 }
@@ -927,6 +935,24 @@ model SpacesMigrationItem {
   @@unique([migrationId, kind, sourceId])
   @@index([migrationId, state])
   @@map("spaces_migration_items")
+}
+
+/// The legacy fields of a post as they were at cutover, kept as a rollback
+/// snapshot until the creator's migration is retired (runbook step 8).
+/// Holds the same plaintext the legacy row held. Rollback restores from the
+/// space and falls back to this only for a post unchanged since cutover.
+model SpacesMigrationSnapshot {
+  id          String                 @id @default(uuid()) @db.Uuid
+  migrationId String                 @db.Uuid
+  migration   SpacesCreatorMigration @relation(fields: [migrationId], references: [id], onDelete: Cascade)
+  postId      String                 @unique @db.Uuid
+  /// The Post fields cutover overwrote: text, sourceUri, sourceCid,
+  /// canonicalUri, accessPolicyUri, isAuthoritative, indexedAt.
+  fields      Json
+  takenAt     DateTime               @default(now())
+
+  @@index([migrationId])
+  @@map("spaces_migration_snapshots")
 }
 
 /// Change journal for creators with a migration in progress, written by a

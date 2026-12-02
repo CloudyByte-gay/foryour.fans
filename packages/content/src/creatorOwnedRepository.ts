@@ -1,4 +1,4 @@
-import type { Post, Prisma, PrismaClient } from "@foryour-fans/database";
+import type { Creator, Post, Prisma, PrismaClient } from "@foryour-fans/database";
 import { NSID } from "@foryour-fans/lexicons";
 import {
   AtRecordDeleteError,
@@ -234,7 +234,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
     }
 
     // Gated (SUBSCRIBERS / TIER).
-    if (!this.config.gatedContentEnabled || !this.crypto) {
+    if (await this.gatedPostsStayPrivate(creator)) {
       // Stop-and-defer: Postgres-only, app-authoritative. Identical shape to
       // PrivateContentRepository so switching the flag later is seamless.
       const post = await this.prisma.post.create({
@@ -474,6 +474,16 @@ export class CreatorOwnedContentRepository implements ContentRepository {
     return post;
   }
 
+  /**
+   * Whether this creator's gated posts stay Postgres-only (private,
+   * app-authoritative) rather than being published encrypted. Here: when
+   * gated publishing is off. The Spaces repository also keeps every creator
+   * not routed to a space private.
+   */
+  protected async gatedPostsStayPrivate(_creator: Creator): Promise<boolean> {
+    return !this.config.gatedContentEnabled || !this.crypto;
+  }
+
   async updatePost(postId: string, creatorId: string, patch: UpdatePostInput): Promise<PostRecord> {
     const existing = await this.getOwnedRow(postId, creatorId);
 
@@ -577,7 +587,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
       return finish(updated);
     }
 
-    if (!this.config.gatedContentEnabled || !this.crypto) {
+    if (await this.gatedPostsStayPrivate(creator)) {
       const updated = await this.prisma.post.update({
         where: { id: postId },
         data: {

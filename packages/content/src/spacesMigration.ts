@@ -113,6 +113,71 @@ export interface CreatorMigrationReport {
 
 type ItemKind = "post" | "media";
 
+export interface CutoverReport {
+  did: string;
+  /** ready: dry run passed; cut-over: switched; aborted: fence lifted, nothing switched; refused: not attempted. */
+  outcome: "ready" | "cut-over" | "aborted" | "refused";
+  reason?: string;
+  posts?: number;
+  media?: number;
+  items?: Record<string, number>;
+  /** The drain pass, when it didn't verify. */
+  pass?: CreatorMigrationReport;
+}
+
+export interface RollbackReport {
+  did: string;
+  outcome: "ready" | "rolled-back" | "aborted" | "refused";
+  reason?: string;
+  /** Pre-cutover: copies staged in the spaces, and how many were removed. */
+  stagedCopies?: number;
+  stagedRemoved?: number;
+  /** Post-cutover. */
+  postsRestored?: number;
+  postsFromSnapshot?: number;
+  mediaRestored?: number;
+  /** Journal entries since cutover: changes made while the spaces were primary. */
+  changesSinceCutover?: number;
+  /** What blocks the rollback, by kind and reason (IDs only). */
+  problems?: Array<{ kind: "post" | "media"; id: string; problem: string }>;
+  orphansRemoved?: number;
+  orphansLeft?: number;
+}
+
+interface RestoreFields {
+  text: string;
+  sourceUri: string | null;
+  sourceCid: string | null;
+  canonicalUri: string | null;
+  accessPolicyUri: string | null;
+  isAuthoritative: boolean;
+  indexedAt: string | null;
+}
+
+interface RestorePlan {
+  posts: Array<{ postId: string; text: string; snapshot?: RestoreFields }>;
+  media: Array<{ mediaAssetId: string; keyId: string }>;
+  problems: Array<{ kind: "post" | "media"; id: string; problem: string }>;
+  /** Space records of content created after cutover (no migration item). */
+  orphans: Array<{ spaceUri: string; collection: string; rkey: string }>;
+  fromSnapshot: number;
+  journalSinceCutover: number;
+}
+
+function summarizeRestore(plan: RestorePlan, _migration: SpacesCreatorMigration): Partial<RollbackReport> {
+  return {
+    postsRestored: plan.posts.length,
+    postsFromSnapshot: plan.fromSnapshot,
+    mediaRestored: plan.media.length,
+    changesSinceCutover: plan.journalSinceCutover,
+    ...(plan.problems.length ? { problems: plan.problems } : {}),
+  };
+}
+
+function rkeyOf(uri: string): string {
+  return uri.slice(uri.lastIndexOf("/") + 1);
+}
+
 /** What a source wants its item to be. */
 interface DesiredItem {
   kind: ItemKind;
@@ -200,7 +265,7 @@ export class SpacesMigrator {
 
     const existing = await this.prisma.spacesCreatorMigration.findUnique({ where: { creatorId: creator.id } });
     if (existing && !["COPYING", "VERIFIED", "BLOCKED"].includes(existing.state)) {
-      // Cut over, rolling back or retired: step 04c's job, not this one.
+      // Fenced, cut over, rolling back or retired: cutover/rollback's job.
       return { ...emptyReport(did), state: existing.state, skipped: `state-${existing.state.toLowerCase()}` };
     }
     try {
@@ -224,6 +289,41 @@ export class SpacesMigrator {
         create: { creatorId: creator.id },
         update: {},
       }));
+    try {
+      const { report, outcome, highWater } = await this.pass(creator, migration, options);
+      await this.prisma.spacesCreatorMigration.update({
+        where: { id: migration.id },
+        data: {
+          state: outcome,
+          blockedReason: outcome === "BLOCKED" ? "items-blocked" : null,
+          journalCursor: highWater,
+          lastJobId: options.jobId,
+          lastError: null,
+          ...(outcome === "VERIFIED" ? { verifiedAt: this.now() } : {}),
+        },
+      });
+      report.state = outcome;
+      return report;
+    } catch (error) {
+      const report = { ...emptyReport(did), state: migration.state, error: message(error) };
+      await this.prisma.spacesCreatorMigration.update({
+        where: { id: migration.id },
+        data: { lastError: report.error, lastJobId: options.jobId },
+      });
+      this.log("error", "space migration pass stopped", { did, error: report.error });
+      return report;
+    }
+  }
+
+  /**
+   * Every copy stage once, without changing the migration's state: the
+   * outcome says what it should become. Throws if the pass stopped.
+   */
+  private async pass(
+    creator: Creator,
+    migration: SpacesCreatorMigration,
+    options: { retryFailed?: boolean },
+  ): Promise<{ report: CreatorMigrationReport; outcome: "VERIFIED" | "BLOCKED" | "COPYING"; highWater: bigint }> {
     // High-water mark first: anything journaled after it is seen next run.
     const highWater =
       (await this.prisma.spacesMigrationJournal.aggregate({ where: { creatorId: creator.id }, _max: { id: true } }))._max
@@ -237,54 +337,505 @@ export class SpacesMigrator {
     const report = this.report(inventory, items);
     report.journalEntries = journalEntries;
 
-    try {
-      if (options.retryFailed) {
-        await this.prisma.spacesMigrationItem.updateMany({
-          where: { migrationId: migration.id, state: "FAILED" },
-          data: { state: "PENDING", attempts: 0 },
-        });
-      }
-      await this.applyPlan(creator, migration.id, inventory);
-      await this.provision(creator, migration.id, inventory);
-      report.written = await this.copy(creator, migration.id);
-      report.removed = await this.removeStale(creator, migration.id);
-      const outcome = await this.verify(creator, migration.id);
-      Object.assign(report, outcome);
-
-      const counts = await this.itemCounts(migration.id);
-      report.failed = counts.FAILED ?? 0;
-      const verified =
-        outcome.verifyMismatches === 0 &&
-        outcome.unexpectedRecords === 0 &&
-        !counts.PENDING &&
-        !counts.REMOVE_PENDING &&
-        !counts.FAILED &&
-        !counts.BLOCKED &&
-        !counts.WRITTEN;
-      const blocked = (counts.BLOCKED ?? 0) > 0;
-      const state = verified ? "VERIFIED" : blocked ? "BLOCKED" : "COPYING";
-      await this.prisma.spacesCreatorMigration.update({
-        where: { id: migration.id },
-        data: {
-          state,
-          blockedReason: blocked ? "items-blocked" : null,
-          journalCursor: highWater,
-          lastJobId: options.jobId,
-          lastError: null,
-          ...(verified ? { verifiedAt: this.now() } : {}),
-        },
+    if (options.retryFailed) {
+      await this.prisma.spacesMigrationItem.updateMany({
+        where: { migrationId: migration.id, state: "FAILED" },
+        data: { state: "PENDING", attempts: 0 },
       });
-      report.state = state;
-    } catch (error) {
-      report.error = message(error);
-      report.state = migration.state;
-      await this.prisma.spacesCreatorMigration.update({
-        where: { id: migration.id },
-        data: { lastError: report.error, lastJobId: options.jobId },
-      });
-      this.log("error", "space migration pass stopped", { did, error: report.error });
     }
-    return report;
+    await this.applyPlan(creator, migration.id, inventory);
+    await this.provision(creator, migration.id, inventory);
+    report.written = await this.copy(creator, migration.id);
+    report.removed = await this.removeStale(creator, migration.id);
+    Object.assign(report, await this.verify(creator, migration.id));
+
+    const counts = await this.itemCounts(migration.id);
+    report.failed = counts.FAILED ?? 0;
+    const verified =
+      report.verifyMismatches === 0 &&
+      report.unexpectedRecords === 0 &&
+      !counts.PENDING &&
+      !counts.REMOVE_PENDING &&
+      !counts.FAILED &&
+      !counts.BLOCKED &&
+      !counts.WRITTEN;
+    const outcome = verified ? "VERIFIED" : (counts.BLOCKED ?? 0) > 0 ? "BLOCKED" : "COPYING";
+    return { report, outcome, highWater };
+  }
+
+  // ---------------------------------------------------------------- 04c
+
+  /**
+   * Step 04c: switches a VERIFIED creator's migrated content to the spaces.
+   *
+   * 1. Fence: state → CUTTING_OVER. The journal trigger now refuses writes
+   *    to the creator's posts and media; a barrier on the per-creator
+   *    advisory lock waits out writes already past the check.
+   * 2. Drain: one more full pass. Anything short of VERIFIED aborts.
+   * 3. Switch, in one transaction (bypassing the fence): per post, keep the
+   *    legacy fields as a rollback snapshot, create its ContentKey from the
+   *    item, point the row at its copy (text cleared, isAuthoritative
+   *    false); per media asset, its ContentKey and space pointers. Each
+   *    post's source hash is re-checked first. State → SPACES_PRIMARY with
+   *    the journal checkpoint.
+   *
+   * Any failure lifts the fence and leaves the legacy rows authoritative.
+   * `dryRun` only reports whether the creator is ready.
+   */
+  async cutover(did: string, options: { jobId: string; dryRun?: boolean }): Promise<CutoverReport> {
+    const creator = await this.prisma.creator.findUnique({ where: { did } });
+    if (!creator) return { did, outcome: "refused", reason: "unknown-creator" };
+    if (!this.deps.isEligible(creator)) return { did, outcome: "refused", reason: "not-eligible" };
+    const migration = await this.prisma.spacesCreatorMigration.findUnique({ where: { creatorId: creator.id } });
+    if (migration?.state !== "VERIFIED") {
+      return { did, outcome: "refused", reason: `state-${(migration?.state ?? "LEGACY").toLowerCase()}` };
+    }
+    if (options.dryRun) {
+      const counts = await this.itemCounts(migration.id);
+      return { did, outcome: "ready", posts: 0, media: 0, items: counts };
+    }
+    try {
+      await this.deps.checkSession(did);
+    } catch (error) {
+      return { did, outcome: "refused", reason: `oauth-unavailable: ${message(error)}` };
+    }
+
+    if (!(await this.fence(migration.id, "VERIFIED", "CUTTING_OVER"))) {
+      return { did, outcome: "refused", reason: "state-changed" };
+    }
+    try {
+      await this.drainWriters(creator.id);
+      const { report, outcome, highWater } = await this.pass(creator, migration, {});
+      if (outcome !== "VERIFIED") {
+        await this.unfence(migration.id, outcome, { journalCursor: highWater, lastError: "cutover aborted: not verified under the fence" });
+        return { did, outcome: "aborted", reason: `not-verified (${outcome.toLowerCase()})`, pass: report };
+      }
+      const switched = await this.switchToSpaces(creator, migration.id, options.jobId);
+      this.log("info", "space migration cut over", { did, posts: switched.posts, media: switched.media });
+      return { did, outcome: "cut-over", ...switched };
+    } catch (error) {
+      await this.unfence(migration.id, "VERIFIED", { lastError: `cutover aborted: ${message(error)}` });
+      this.log("error", "space migration cutover aborted", { did, error: message(error) });
+      return { did, outcome: "aborted", reason: message(error) };
+    }
+  }
+
+  private async switchToSpaces(
+    creator: Creator,
+    migrationId: string,
+    jobId: string,
+  ): Promise<{ posts: number; media: number }> {
+    const items = await this.prisma.spacesMigrationItem.findMany({
+      where: { migrationId, state: "VERIFIED" },
+      include: { audienceSpace: true },
+    });
+    const now = this.now();
+    let posts = 0;
+    let media = 0;
+    await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT set_config('foryour.spaces_migration_bypass', 'on', true)`;
+        for (const item of items.filter((i) => i.kind === "media")) {
+          const space = item.audienceSpace!;
+          await tx.contentKey.create({
+            data: {
+              creatorId: creator.id,
+              subjectUri: item.targetUri!,
+              subjectType: "media",
+              algorithm: item.algorithm!,
+              wrappedKey: item.wrappedKey!,
+              audience: space.audience,
+              requiredTierId: space.audience === "TIER" ? space.minimumTierId : null,
+              accessPolicyUri: space.spaceUri,
+            },
+          });
+          await tx.mediaAsset.update({
+            where: { id: item.sourceId },
+            data: { sourceUri: item.targetUri, sourceCid: item.targetCid, pdsBlobCid: item.blobCid, encrypted: true },
+          });
+          media++;
+        }
+        for (const item of items.filter((i) => i.kind === "post")) {
+          const space = item.audienceSpace!;
+          const post = (await tx.post.findUnique({
+            where: { id: item.sourceId },
+            include: { media: { include: { mediaAsset: true }, orderBy: { sortOrder: "asc" } } },
+          })) as PostWithMedia | null;
+          const mediaItems = post ? await this.mediaItemsFor(migrationId, post) : null;
+          if (
+            !post ||
+            classify(post, new Set()) !== "legacy" ||
+            !mediaItems ||
+            postSourceHash(post, space.audience, space.minimumTierId, mediaItems.map((m) => m.sourceHash!)) !== item.writtenHash
+          ) {
+            throw new Error(`post ${item.sourceId} changed under the fence`);
+          }
+          await tx.spacesMigrationSnapshot.create({
+            data: {
+              migrationId,
+              postId: post.id,
+              fields: {
+                text: post.text,
+                sourceUri: post.sourceUri,
+                sourceCid: post.sourceCid,
+                canonicalUri: post.canonicalUri,
+                accessPolicyUri: post.accessPolicyUri,
+                isAuthoritative: post.isAuthoritative,
+                indexedAt: post.indexedAt?.toISOString() ?? null,
+              },
+            },
+          });
+          await tx.contentKey.create({
+            data: {
+              creatorId: creator.id,
+              postId: post.id,
+              subjectUri: item.targetUri!,
+              subjectType: "post",
+              algorithm: item.algorithm!,
+              wrappedKey: item.wrappedKey!,
+              audience: space.audience,
+              requiredTierId: space.audience === "TIER" ? space.minimumTierId : null,
+              accessPolicyUri: space.spaceUri,
+            },
+          });
+          await tx.post.update({
+            where: { id: post.id },
+            data: {
+              text: "",
+              sourceUri: item.targetUri,
+              sourceCid: item.targetCid,
+              canonicalUri: item.targetUri,
+              accessPolicyUri: space.spaceUri,
+              isAuthoritative: false,
+              indexedAt: now,
+            },
+          });
+          posts++;
+        }
+        const checkpoint =
+          (await tx.spacesMigrationJournal.aggregate({ where: { creatorId: creator.id }, _max: { id: true } }))._max.id ??
+          null;
+        await tx.spacesCreatorMigration.update({
+          where: { id: migrationId },
+          data: {
+            state: "SPACES_PRIMARY",
+            cutoverAt: now,
+            cutoverJournalId: checkpoint,
+            journalCursor: checkpoint ?? undefined,
+            lastJobId: jobId,
+            lastError: null,
+          },
+        });
+      },
+      { timeout: 120_000 },
+    );
+    return { posts, media };
+  }
+
+  /**
+   * Step 04c rollback. Before cutover (COPYING / VERIFIED / BLOCKED): the
+   * legacy rows were never changed, so this removes the staged copies from
+   * the spaces and drops the migration (the creator is LEGACY again).
+   *
+   * After cutover (SPACES_PRIMARY): fences the creator, then brings every
+   * live gated post and media asset held in their spaces back to the
+   * private legacy path, including posts created or edited since cutover.
+   * Bodies come from the spaces (decrypted with their keys); a post
+   * unchanged since cutover may fall back to its snapshot if its record
+   * can't be read. Media must still be in object storage with matching
+   * bytes. Deleted posts stay deleted. Refused, with the fence lifted and
+   * nothing changed, if anything would be lost or land in a different
+   * audience. On success, in one transaction: rows restored, keys and
+   * snapshots dropped, state → COPYING. Then the space records of content
+   * that was never a migration item (created after cutover) are deleted.
+   * `dryRun` runs every check without fencing or writing.
+   */
+  async rollback(did: string, options: { jobId: string; dryRun?: boolean }): Promise<RollbackReport> {
+    const creator = await this.prisma.creator.findUnique({ where: { did } });
+    if (!creator) return { did, outcome: "refused", reason: "unknown-creator" };
+    const migration = await this.prisma.spacesCreatorMigration.findUnique({ where: { creatorId: creator.id } });
+    if (!migration) return { did, outcome: "refused", reason: "state-legacy" };
+    if (["COPYING", "VERIFIED", "BLOCKED"].includes(migration.state)) {
+      return this.abandon(creator, migration, options);
+    }
+    if (migration.state !== "SPACES_PRIMARY") {
+      return { did, outcome: "refused", reason: `state-${migration.state.toLowerCase()}` };
+    }
+    try {
+      await this.deps.checkSession(did);
+    } catch (error) {
+      return { did, outcome: "refused", reason: `oauth-unavailable: ${message(error)}` };
+    }
+
+    if (options.dryRun) {
+      const plan = await this.planRestore(creator, migration);
+      return { did, outcome: plan.problems.length ? "refused" : "ready", ...summarizeRestore(plan, migration) };
+    }
+    if (!(await this.fence(migration.id, "SPACES_PRIMARY", "ROLLING_BACK"))) {
+      return { did, outcome: "refused", reason: "state-changed" };
+    }
+    let plan: RestorePlan;
+    try {
+      await this.drainWriters(creator.id);
+      plan = await this.planRestore(creator, migration);
+      if (plan.problems.length > 0) {
+        await this.unfence(migration.id, "SPACES_PRIMARY", { lastError: `rollback refused: ${plan.problems.length} problem(s)` });
+        return { did, outcome: "refused", reason: "would-lose-or-misroute-content", ...summarizeRestore(plan, migration) };
+      }
+      await this.applyRestore(creator, migration, plan, options.jobId);
+    } catch (error) {
+      await this.unfence(migration.id, "SPACES_PRIMARY", { lastError: `rollback aborted: ${message(error)}` });
+      return { did, outcome: "aborted", reason: message(error) };
+    }
+
+    // The rows no longer point at these; removing them is cleanup, retried
+    // by the copy job's verification (as unexpected records) if it fails.
+    let orphansRemoved = 0;
+    const orphanErrors: string[] = [];
+    for (const o of plan.orphans) {
+      try {
+        await this.throttle(creator);
+        await this.deps.spaceStore.deleteSpaceRecord(creator.did, o.spaceUri, { collection: o.collection, rkey: o.rkey });
+        orphansRemoved++;
+      } catch (error) {
+        orphanErrors.push(message(error));
+      }
+    }
+    this.log("info", "space migration rolled back", { did, posts: plan.posts.length, media: plan.media.length });
+    return {
+      did,
+      outcome: "rolled-back",
+      ...summarizeRestore(plan, migration),
+      orphansRemoved,
+      orphansLeft: plan.orphans.length - orphansRemoved,
+    };
+  }
+
+  /** Pre-cutover rollback: remove staged copies, then forget the migration. */
+  private async abandon(
+    creator: Creator,
+    migration: SpacesCreatorMigration,
+    options: { dryRun?: boolean },
+  ): Promise<RollbackReport> {
+    const staged = await this.prisma.spacesMigrationItem.findMany({
+      where: { migrationId: migration.id, targetCid: { not: null } },
+      include: { audienceSpace: true },
+    });
+    if (options.dryRun) return { did: creator.did, outcome: "ready", stagedCopies: staged.length };
+    staged.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "post" ? -1 : 1));
+    for (const item of staged) {
+      try {
+        await this.removeOne(creator, item);
+      } catch (error) {
+        await this.prisma.spacesCreatorMigration.update({
+          where: { id: migration.id },
+          data: { lastError: `rollback: removing staged copies failed: ${message(error)}` },
+        });
+        return { did: creator.did, outcome: "aborted", reason: message(error), stagedCopies: staged.length };
+      }
+    }
+    await this.prisma.spacesCreatorMigration.delete({ where: { id: migration.id } });
+    return { did: creator.did, outcome: "rolled-back", stagedCopies: staged.length, stagedRemoved: staged.length };
+  }
+
+  private async planRestore(creator: Creator, migration: SpacesCreatorMigration): Promise<RestorePlan> {
+    const spaces = await this.prisma.audienceSpace.findMany({ where: { creatorId: creator.id } });
+    const bySpaceUri = new Map(spaces.map((s) => [s.spaceUri, s]));
+    const plan: RestorePlan = { posts: [], media: [], problems: [], orphans: [], fromSnapshot: 0, journalSinceCutover: 0 };
+    plan.journalSinceCutover = await this.prisma.spacesMigrationJournal.count({
+      where: { creatorId: creator.id, id: { gt: migration.cutoverJournalId ?? 0n } },
+    });
+    const items = await this.prisma.spacesMigrationItem.findMany({ where: { migrationId: migration.id } });
+    const itemByTarget = new Map(items.filter((i) => i.targetUri).map((i) => [i.targetUri!, i]));
+    const snapshots = new Map(
+      (await this.prisma.spacesMigrationSnapshot.findMany({ where: { migrationId: migration.id } })).map((s) => [s.postId, s]),
+    );
+
+    // One verified snapshot per space.
+    const records = new Map<string, PulledSpaceRecord>();
+    const unreadable = new Set<string>();
+    for (const space of spaces) {
+      try {
+        const pulled = await this.deps.puller.pull({
+          spaceUri: space.spaceUri,
+          authorityDid: creator.did,
+          repoDid: creator.did,
+          lookup: async () => null,
+        });
+        if (pulled.type === "snapshot") {
+          for (const r of pulled.records) records.set(spaceRecordUri(space.spaceUri, creator.did, r.collection, r.rkey), r);
+        }
+      } catch (error) {
+        unreadable.add(space.spaceUri);
+        this.log("warn", "rollback could not read a space", { spaceUri: space.spaceUri, error: message(error) });
+      }
+    }
+
+    const posts = await this.prisma.post.findMany({
+      where: { creatorId: creator.id, deletedAt: null, visibility: { not: "PUBLIC" }, accessPolicyUri: { in: [...bySpaceUri.keys()] } },
+      include: { contentKey: true },
+    });
+    for (const post of posts) {
+      const space = bySpaceUri.get(post.accessPolicyUri!)!;
+      const audience: ContentKeyAudience = post.visibility === "TIER" ? "TIER" : "SUBSCRIBERS";
+      if (space.audience !== audience || space.minimumTierId !== (audience === "TIER" ? post.minimumTierId : null)) {
+        plan.problems.push({ kind: "post", id: post.id, problem: "audience" });
+        continue;
+      }
+      const snapshot = snapshots.get(post.id);
+      const item = post.sourceUri ? itemByTarget.get(post.sourceUri) : undefined;
+      const unchangedSinceCutover = !!snapshot && !!item && item.targetCid === post.sourceCid;
+      const record = post.sourceUri ? records.get(post.sourceUri) : undefined;
+      let text: string | null = null;
+      if (record && post.contentKey) {
+        const body = record.value.encryptedBody as { algorithm?: string; keyRef?: string; iv?: string; ciphertext?: string } | undefined;
+        if (body?.keyRef === post.sourceUri) {
+          text = attemptDecrypt(() =>
+            this.deps.crypto.decryptText(
+              { algorithm: body.algorithm ?? "", iv: body.iv ?? "", ciphertext: body.ciphertext ?? "" },
+              this.deps.crypto.unwrapKey(post.contentKey!.wrappedKey),
+            ),
+          );
+        }
+      }
+      if (text === null && unchangedSinceCutover) {
+        text = (snapshot.fields as { text: string }).text;
+        plan.fromSnapshot++;
+      }
+      if (text === null) {
+        const problem = !post.contentKey ? "no-key" : unreadable.has(space.spaceUri) ? "space-unreadable" : record ? "undecryptable" : "record-missing";
+        plan.problems.push({ kind: "post", id: post.id, problem });
+        continue;
+      }
+      plan.posts.push({ postId: post.id, text, snapshot: snapshot?.fields as RestoreFields | undefined });
+      if (post.sourceUri && !item) {
+        plan.orphans.push({ spaceUri: space.spaceUri, collection: NSID.post, rkey: rkeyOf(post.sourceUri) });
+      }
+    }
+
+    const mediaKeys = await this.prisma.contentKey.findMany({
+      where: { creatorId: creator.id, subjectType: "media", accessPolicyUri: { in: [...bySpaceUri.keys()] } },
+    });
+    for (const key of mediaKeys) {
+      const asset = await this.prisma.mediaAsset.findUnique({ where: { sourceUri: key.subjectUri } });
+      if (!asset) continue;
+      const space = bySpaceUri.get(key.accessPolicyUri!)!;
+      // The plaintext must still be in object storage: rollback serves from it.
+      let stored: Uint8Array | null = null;
+      try {
+        stored = await this.deps.readMediaBytes(asset.storageKey);
+      } catch {
+        stored = null;
+      }
+      if (!stored || stored.length !== asset.size) {
+        plan.problems.push({ kind: "media", id: asset.id, problem: "object-missing" });
+        continue;
+      }
+      const item = itemByTarget.get(key.subjectUri);
+      const record = records.get(key.subjectUri);
+      let matches = false;
+      if (record && asset.pdsBlobCid) {
+        try {
+          const encryption = record.value.encryption as { algorithm?: string; iv?: string } | undefined;
+          const blob = await this.deps.blobReader.getBlob({
+            spaceUri: space.spaceUri,
+            authorityDid: creator.did,
+            repoDid: creator.did,
+            cid: asset.pdsBlobCid,
+          });
+          const plain = attemptDecrypt(() =>
+            this.deps.crypto.decryptBytes(
+              { algorithm: encryption?.algorithm ?? "", iv: encryption?.iv ?? "", ciphertext: Buffer.from(blob).toString("base64") },
+              this.deps.crypto.unwrapKey(key.wrappedKey),
+            ),
+          );
+          matches = plain !== null && sha256(plain) === sha256(stored);
+        } catch {
+          matches = false;
+        }
+      }
+      if (!matches && item?.contentHash && sha256(stored) === item.contentHash) {
+        matches = true; // unchanged since copy, verified then
+      }
+      if (!matches) {
+        plan.problems.push({ kind: "media", id: asset.id, problem: "bytes-differ" });
+        continue;
+      }
+      plan.media.push({ mediaAssetId: asset.id, keyId: key.id });
+      if (!item) plan.orphans.push({ spaceUri: space.spaceUri, collection: NSID.media, rkey: rkeyOf(key.subjectUri) });
+    }
+    return plan;
+  }
+
+  private async applyRestore(creator: Creator, migration: SpacesCreatorMigration, plan: RestorePlan, jobId: string): Promise<void> {
+    await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT set_config('foryour.spaces_migration_bypass', 'on', true)`;
+        for (const p of plan.posts) {
+          await tx.contentKey.deleteMany({ where: { postId: p.postId } });
+          await tx.post.update({
+            where: { id: p.postId },
+            data: {
+              text: p.text,
+              sourceUri: p.snapshot?.sourceUri ?? null,
+              sourceCid: p.snapshot?.sourceCid ?? null,
+              canonicalUri: p.snapshot?.canonicalUri ?? null,
+              accessPolicyUri: p.snapshot?.accessPolicyUri ?? null,
+              isAuthoritative: true,
+              indexedAt: p.snapshot?.indexedAt ? new Date(p.snapshot.indexedAt) : null,
+            },
+          });
+        }
+        for (const m of plan.media) {
+          await tx.contentKey.delete({ where: { id: m.keyId } });
+          await tx.mediaAsset.update({
+            where: { id: m.mediaAssetId },
+            data: { sourceUri: null, sourceCid: null, pdsBlobCid: null, encrypted: false },
+          });
+        }
+        await tx.spacesMigrationSnapshot.deleteMany({ where: { migrationId: migration.id } });
+        const head = (await tx.spacesMigrationJournal.aggregate({ where: { creatorId: creator.id }, _max: { id: true } }))._max.id;
+        await tx.spacesCreatorMigration.update({
+          where: { id: migration.id },
+          data: {
+            state: "COPYING",
+            cutoverAt: null,
+            cutoverJournalId: null,
+            verifiedAt: null,
+            journalCursor: head ?? undefined,
+            lastJobId: jobId,
+            lastError: null,
+          },
+        });
+      },
+      { timeout: 120_000 },
+    );
+  }
+
+  /** Atomically moves the migration from `from` to a fencing state. */
+  private async fence(migrationId: string, from: SpacesCreatorMigration["state"], to: "CUTTING_OVER" | "ROLLING_BACK"): Promise<boolean> {
+    const moved = await this.prisma.spacesCreatorMigration.updateMany({ where: { id: migrationId, state: from }, data: { state: to } });
+    return moved.count === 1;
+  }
+
+  private async unfence(
+    migrationId: string,
+    to: SpacesCreatorMigration["state"],
+    data: { journalCursor?: bigint; lastError: string },
+  ): Promise<void> {
+    await this.prisma.spacesCreatorMigration.update({ where: { id: migrationId }, data: { state: to, ...data } });
+  }
+
+  /**
+   * Waits until every write that passed the trigger's fence check before
+   * the fence went up has finished: they hold the creator's advisory lock
+   * shared until commit, and this takes it exclusively once.
+   */
+  private async drainWriters(creatorId: string): Promise<void> {
+    const key = `spaces-migration:${creatorId}`;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+    });
   }
 
   /** Stage 1 and the desired half of stage 2. Read-only. */
