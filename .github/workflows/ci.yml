@@ -99,3 +99,13 @@ jobs:
 
       - name: E2E tests (Playwright)
         run: pnpm --filter @foryour-fans/web test:e2e
+
+      # Last, because it removes dev dependencies from the workspace: the API
+      # image runs exactly this prune (infrastructure/docker/api.Dockerfile),
+      # so a runtime import declared only as a devDependency fails here
+      # instead of at Cloud Run startup (v0.0.5: content -> media).
+      - name: Production dependency check (API image prune)
+        run: |
+          CI=true pnpm prune --prod
+          cd apps/api
+          node --input-type=module -e "await import('./dist/app.js'); console.log('api runtime imports resolve')"
