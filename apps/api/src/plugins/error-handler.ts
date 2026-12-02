@@ -13,7 +13,7 @@ export function registerErrorHandler(app: FastifyInstance, errorReporter: ErrorR
         .header("retry-after", "30")
         .send({
           error: {
-            message: "This creator's content is being moved. Try again in a minute.",
+            message: "Your posts are being moved to new storage right now. Try again in a minute.",
             statusCode: 503,
             requestId: request.id,
           },

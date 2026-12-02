@@ -1,0 +1,165 @@
+import { randomUUID } from "node:crypto";
+import { creatorSpacesScope, BASE_OAUTH_SCOPE } from "@foryour-fans/atproto";
+import type { OAuthSession } from "@atproto/oauth-client-node";
+import { afterAll, describe, expect, it } from "vitest";
+import { cleanupUser, loginAndBecomeCreator, newDid, prisma, redis, uniqueHandle, type TestSession } from "./helpers.js";
+
+const sessions: TestSession[] = [];
+afterAll(async () => {
+  for (const s of sessions) {
+    await prisma.spacesCreatorMigration.deleteMany({ where: { creator: { did: s.did } } });
+    await s.app.close();
+    await cleanupUser(s.did);
+  }
+  await prisma.$disconnect();
+  redis.disconnect();
+});
+
+const SPACES_ENV = (cohort: string) => ({
+  ATPROTO_SPACES_ENABLED: "true",
+  ATPROTO_SPACES_CONTENT_ENABLED: "true",
+  CREATOR_OWNED_PDS_ENABLED: "true",
+  CREATOR_OWNED_GATED_CONTENT_ENABLED: "true",
+  CONTENT_KEY_WRAP_SECRET: "spaces-creator-test-wrap-secret",
+  ATPROTO_SPACES_MANAGING_APP: "did:web:api.foryour.test#foryour_fans_spaces",
+  ATPROTO_SPACES_CREATOR_DIDS: cohort,
+  ATPROTO_SPACES_SUPPORTED_HOSTS: "pds.example.test",
+});
+
+/** A creator on a supported host, whose stored sign-in carries `scope`. */
+async function creatorWith(scope: string | null, opts: { inCohort?: boolean } = {}) {
+  const did = newDid();
+  const session = await loginAndBecomeCreator(uniqueHandle("spacesowner"), {
+    did,
+    env: SPACES_ENV(opts.inCohort === false ? "did:plc:someoneelse" : did),
+    oauth: {
+      restore: async () => {
+        if (scope === null) throw new Error("no session");
+        return { did, getTokenInfo: async () => ({ scope }) } as unknown as OAuthSession;
+      },
+    },
+  });
+  sessions.push(session);
+  await prisma.creator.update({ where: { did }, data: { pdsUrl: "https://pds.example.test" } });
+  return session;
+}
+
+const status = (s: TestSession) =>
+  s.app.inject({ method: "GET", url: "/creators/me/spaces", cookies: { ff_session: s.sessionId } });
+
+describe("GET /creators/me/spaces (step 05b)", () => {
+  it("reports permission from the stored grant's scope", async () => {
+    const granted = await creatorWith(`${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}`);
+    const missing = await creatorWith(BASE_OAUTH_SCOPE);
+    const expired = await creatorWith(null);
+    for (const [s, permission] of [
+      [granted, "granted"],
+      [missing, "not-granted"],
+      [expired, "sign-in-expired"],
+    ] as const) {
+      const res = await status(s);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ permission });
+    }
+  });
+
+  it("explains why it's unavailable, and never leaks space references", async () => {
+    const outside = await creatorWith(BASE_OAUTH_SCOPE, { inCohort: false });
+    const res = await status(outside);
+    expect(res.json()).toMatchObject({
+      available: false,
+      unavailableReason: "not-in-early-access",
+      newPostsStoredIn: "foryour-fans",
+      move: { status: "not-started", postsTotal: 0 },
+    });
+    expect(res.body).not.toMatch(/at:space|did:web|wrappedKey/);
+  });
+
+  it("summarises a migration in creator terms", async () => {
+    const s = await creatorWith(BASE_OAUTH_SCOPE);
+    const creator = await prisma.creator.findUniqueOrThrow({ where: { did: s.did } });
+    const migration = await prisma.spacesCreatorMigration.create({ data: { creatorId: creator.id, state: "BLOCKED" } });
+    await prisma.spacesMigrationItem.createMany({
+      data: [
+        { migrationId: migration.id, kind: "post", sourceId: randomUUID(), state: "VERIFIED" },
+        { migrationId: migration.id, kind: "post", sourceId: randomUUID(), state: "BLOCKED", blockedReason: "media-blocked" },
+        { migrationId: migration.id, kind: "media", sourceId: randomUUID(), state: "BLOCKED" },
+        { migrationId: migration.id, kind: "post", sourceId: randomUUID(), state: "REMOVED" },
+      ],
+    });
+    const res = await status(s);
+    expect(res.json()).toMatchObject({
+      available: true,
+      // A migration in progress keeps new posts private until the switch.
+      newPostsStoredIn: "foryour-fans",
+      move: { status: "needs-attention", postsReady: 1, postsTotal: 2, postsHeldBack: 1, switchedAt: null },
+    });
+  });
+
+  it("401s without a session", async () => {
+    const s = await creatorWith(BASE_OAUTH_SCOPE);
+    expect((await s.app.inject({ method: "GET", url: "/creators/me/spaces" })).statusCode).toBe(401);
+  });
+});
+
+describe("POST /creators/me/spaces/consent (step 05b)", () => {
+  it("refuses a creator outside early access", async () => {
+    const s = await creatorWith(BASE_OAUTH_SCOPE, { inCohort: false });
+    const res = await s.app.inject({
+      method: "POST",
+      url: "/creators/me/spaces/consent",
+      cookies: { ff_session: s.sessionId },
+      headers: { "x-csrf-token": s.csrfToken },
+    });
+    expect(res.statusCode).toBe(409);
+  });
+
+  it("starts an authorization asking for the space permission, bound to the same account", async () => {
+    const authorizeCalls: Array<{ handle: string; scope?: string }> = [];
+    const did = newDid();
+    const s = await loginAndBecomeCreator(uniqueHandle("consenter"), {
+      did,
+      env: SPACES_ENV(did),
+      oauth: {
+        authorize: async (handle, options) => {
+          authorizeCalls.push({ handle, scope: options?.scope });
+          return new URL("https://pds.example.test/oauth/authorize?consent=1");
+        },
+      },
+    });
+    sessions.push(s);
+    await prisma.creator.update({ where: { did }, data: { pdsUrl: "https://pds.example.test" } });
+
+    const res = await s.app.inject({
+      method: "POST",
+      url: "/creators/me/spaces/consent",
+      cookies: { ff_session: s.sessionId },
+      headers: { "x-csrf-token": s.csrfToken },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ redirectUrl: "https://pds.example.test/oauth/authorize?consent=1" });
+    expect(authorizeCalls.at(-1)).toEqual({ handle: did, scope: `${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}` });
+    const state = res.cookies.find((c) => c.name === "ff_oauth_state")?.value;
+    expect(state).toBeTruthy();
+    expect(JSON.parse((await redis.get(`atproto:oauth:intent:${state}`))!)).toEqual({ kind: "spaces-consent", did });
+    await redis.del(`atproto:oauth:intent:${state}`);
+  });
+});
+
+describe("OAuth callback with a re-consent intent", () => {
+  it("refuses a grant completed by a different account", async () => {
+    const did = newDid();
+    const s = await loginAndBecomeCreator(uniqueHandle("intentcheck"), { did, env: SPACES_ENV(did) });
+    sessions.push(s);
+    const state = `test-${randomUUID()}`;
+    await redis.set(`atproto:oauth:intent:${state}`, JSON.stringify({ kind: "spaces-consent", did: "did:plc:somebodyelse" }), "EX", 60);
+    const res = await s.app.inject({
+      method: "GET",
+      url: `/auth/atproto/callback?code=x&state=y&appstate=${state}`,
+      cookies: { ff_oauth_state: state },
+    });
+    expect(res.statusCode).toBe(302);
+    expect(res.headers.location).toMatch(/\/auth\/callback\?error=wrong_account$/);
+    expect(await redis.get(`atproto:oauth:intent:${state}`)).toBeNull();
+  });
+});

@@ -6,6 +6,7 @@ import { FakeObjectStorage, fixedResultMediaProcessor, type MediaProcessor, type
 import { PassthroughContentClassifier } from "@foryour-fans/moderation";
 import { getRedisClient } from "@foryour-fans/shared";
 import { fakeWebhookDelivery, FakePaymentProvider, FakePayoutProvider, type KeyGrantService } from "@foryour-fans/subscriptions";
+import type { OAuthClientLike } from "@foryour-fans/atproto";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../src/app.js";
 import { createFakeOAuthClient, fakeDeleteAtRecord, fakeFetchProfile, fakePublishAtRecord, fakeReadAtRecord } from "./fakes.js";
@@ -142,23 +143,33 @@ export interface LoginOverrides {
   keyGrantService?: KeyGrantService;
   /** Spaces step 05 tests: decrypts space post bodies for entitled viewers. */
   spacePostBodies?: SpacePostBodies;
+  /** Sign in as this DID instead of a fresh one. */
+  did?: string;
+  /** Env vars on top of testEnv() (e.g. turning Spaces on). */
+  env?: Partial<NodeJS.ProcessEnv>;
+  /** Replaces parts of the fake OAuth client (e.g. `restore`). */
+  oauth?: Partial<OAuthClientLike>;
   /** AT-backed likes tests: turn on the dual-publish path (default off = Phase 12 Postgres-only). */
   creatorOwnedLikes?: boolean;
 }
 
 export async function loginNewUser(handle: string, overrides: LoginOverrides = {}): Promise<TestSession> {
-  const did = newDid();
+  const did = overrides.did ?? newDid();
   const publish = overrides.publish ?? fakePublishAtRecord();
   const del = overrides.del ?? fakeDeleteAtRecord();
   const objectStorage = overrides.objectStorage ?? new FakeObjectStorage();
   const mediaProcessor = overrides.mediaProcessor ?? fixedResultMediaProcessor("ready");
 
   const app = buildApp({
-    env,
+    env: overrides.env ? testEnv(overrides.env) : env,
     checkDatabaseConnection: async () => {},
     redis,
     prisma,
-    oauthClient: createFakeOAuthClient(),
+    oauthClient: createFakeOAuthClient(overrides.oauth),
+    // Spaces needs a signing-key resolver to register; these tests never call checkAccess.
+    resolveSpaceSigningKey: async () => {
+      throw new Error("not used in this test");
+    },
     fetchProfile: fakeFetchProfile({
       did,
       handle,

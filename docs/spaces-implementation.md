@@ -323,6 +323,18 @@ threat model says so).
 Media is unchanged: app object storage still holds the plaintext and serves
 it through `GET /media/:id/access`, which follows post entitlement.
 
+## Step 05b: what creators see and approve
+
+| Piece | What |
+|---|---|
+| `GET /creators/me/spaces` | Where the creator's subscriber-only posts are stored (`foryour-fans` or `your-account`, from persisted routing), whether private storage is offered to them (cohort and host, with the reason if not), whether their stored sign-in carries the `space:` permission (read from the grant's scope, without forcing a refresh), and how a move of existing posts stands, in creator terms: not started, copying (n of m), ready, switching, done, or needs attention (posts held back). No space URIs, DIDs or keys. |
+| `POST /creators/me/spaces/consent` | Starts an authorization for `BASE_OAUTH_SCOPE` + `creatorSpacesScope()`, bound to the creator's DID. The intent is stored in Redis under the OAuth state, and the shared callback refuses (`wrong_account`) a grant completed by a different account. |
+| Migration job | `checkSession` now also requires the stored grant to include the space permission, so an un-consented creator is skipped (`oauth-unavailable`) instead of failing mid-copy. |
+| Web | A "Where your subscriber-only posts are stored" card on creator settings (`PrivateStoragePanel`, wording in `lib/spaces.ts`): who can read the posts, that foryour.fans holds the keys and decrypts for subscribers and moderation, what the host can see, that saved copies aren't recalled, the move's progress, and the permission button. Unavailable creators are told their posts stay private with foryour.fans; nothing suggests changing hosts. |
+| Fence | A creator who tries to post while their content is fenced sees "Your posts are being moved to new storage right now. Try again in a minute." (503). |
+
+Both routes exist only while `ATPROTO_SPACES_ENABLED`; with it off, the card doesn't render.
+
 ## Not done in step 02 (blockers for step 03 and production)
 
 - **Live checks still missing:**

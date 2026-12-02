@@ -43,6 +43,7 @@ import { readyRoutes } from "./routes/ready.js";
 import type { ReadinessCheck } from "./routes/ready.js";
 import { reportsRoutes } from "./routes/reports.js";
 import { spacesRoutes } from "./routes/spaces.js";
+import { spacesCreatorRoutes } from "./routes/spacesCreator.js";
 import { subscriptionsRoutes } from "./routes/subscriptions.js";
 import { tiersRoutes } from "./routes/tiers.js";
 import { verificationRoutes } from "./routes/verification.js";
@@ -290,6 +291,18 @@ export function buildApp({
     });
 
     await scope.register(creatorsRoutes, { prisma, publishAtRecord });
+    // Spaces step 05b: the creator's private-storage status and re-consent.
+    if (env.ATPROTO_SPACES_ENABLED) {
+      await scope.register(spacesCreatorRoutes, {
+        prisma,
+        redis,
+        oauthClient,
+        isProduction: env.NODE_ENV === "production",
+        contentEnabled: env.ATPROTO_SPACES_CONTENT_ENABLED,
+        creatorCohort: env.ATPROTO_SPACES_CREATOR_DIDS,
+        supportedHosts: env.ATPROTO_SPACES_SUPPORTED_HOSTS,
+      });
+    }
     await scope.register(tiersRoutes, { prisma, publishAtRecord, deleteAtRecord });
     await scope.register(subscriptionsRoutes, { prisma, paymentProvider });
     await scope.register(payoutsRoutes, { prisma, payoutProvider });

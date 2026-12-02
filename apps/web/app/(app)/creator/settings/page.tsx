@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { PrivateStoragePanel } from "@/components/creator/PrivateStoragePanel";
 import { fetchApi } from "@/lib/serverApi";
+import type { CreatorSpacesStatus } from "@/lib/spaces";
 import { CreatorSettingsPanel } from "./CreatorSettingsPanel";
 
 export const metadata: Metadata = { title: "Creator settings" };
@@ -32,11 +34,16 @@ export default async function CreatorSettingsPage() {
     throw new Error(`Failed to load /creators/me: ${res.status}`);
   }
   const creator = (await res.json()) as OwnCreator;
+  // Spaces step 05b. The route exists only while Spaces is enabled; any
+  // other answer just hides the panel.
+  const spacesRes = await fetchApi("/creators/me/spaces");
+  const spaces = spacesRes.ok ? ((await spacesRes.json()) as CreatorSpacesStatus) : null;
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <h1 className="font-display text-2xl font-bold tracking-tight">Creator settings</h1>
       <CreatorSettingsPanel creator={creator} />
+      {spaces && <PrivateStoragePanel status={spaces} returnTo="/creator/settings" />}
     </div>
   );
 }
