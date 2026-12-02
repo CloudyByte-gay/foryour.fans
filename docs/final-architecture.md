@@ -287,34 +287,44 @@ provides access control, not confidentiality.
 
 ---
 
-## Diagram 4 — Future Spaces architecture (not built; runs dead last)
+## Diagram 4 — Spaces (built behind flags; not in production)
 
-Spaces was extracted from the numbered plan to
-[`prompts/atproto-spaces.md`](../prompts/atproto-spaces.md), which runs **after
-this review**. Post-rearchitecture it is a **key-grant / permission transport**,
-never a storage backend. The diagram reads as a grant path:
+Updated 2026-12-02 (Spaces step 05c audit). The earlier version of this
+diagram described Spaces as a grant-only transport where "ciphertext never
+leaves the PDS". That is not what was built. As built (steps 02–05,
+[`docs/spaces-implementation.md`](./spaces-implementation.md)), a creator's
+audience space on their own PDS holds the **authoritative encrypted copy**
+of their gated posts and media; foryour.fans keeps the keys and a private
+ciphertext cache, and decrypts for entitled viewers. Disabled by default and
+refused in production.
 
 ```
-subscriber DID
-     │  authenticated request for gated content
+creator ── publish (gated) ──▶ apps/api
+     │  encrypt body/media (AES-256-GCM, per-record key; key wrapped at rest)
+     ├─▶ creator's PDS: audience space (managedspace policy names our managing app)
+     │       authoritative encrypted record + blob; the host stores ciphertext
+     └─▶ Postgres: row, wrapped ContentKey, ciphertext cache (no plaintext)
+
+subscriber (web) ── GET /posts/:id ──▶ apps/api
+     │  checkPostAccess / evaluateEntitlement   ← SOLE entitlement authority
+     │  allowed → unwrap key, decrypt cached ciphertext → body
      ▼
-apps/api  (foryour.fans stays the system of record for entitlement + payment)
-     │  canAccess(subscriberDid, creatorDid, requiredTierId)  ← SOLE authority, unchanged
+subscriber sees the post            (denied → locked stub; never a public fallback)
+
+other AT Protocol app (for an entitled fan) ──▶ creator's PDS
+     │  PDS asks our checkAccess (managing app) → admit / deny
+     │  admitted → syncs CIPHERTEXT only
      ▼
-Space Authority  (Spaces adapter behind the SAME ContentRepository / a SpaceAuthority seam)
-     │  entitlement satisfied → issue a Space credential  (GRANT ONLY)
-     ▼
-creator Space  (on the creator's own PDS)
-     │  credential admits a fetch of the ENCRYPTED blob; ciphertext never leaves the PDS
-     ▼
-subscriber  (decrypts locally with the granted per-post content key)
+needs POST /content-keys/grant (same entitlement check) to decrypt
+
+private sync worker ◀── verified pulls of each space ── keeps our index and cache in line
 ```
 
-Invariants Spaces must not break: `canAccess` remains the only entitlement
-authority; the ciphertext of gated content stays on the creator's PDS;
-foryour.fans brokers the key grant but is not the store. Spaces becomes one
-interchangeable backend, gated on `ATPROTO_SPACES_ENABLED` (default false), with
-`AtprotoSpacesContentRepository` a throwing stub until that spec runs.
+Invariants: `evaluateEntitlement` is the only entitlement authority (it backs
+the web read path, `checkAccess` and the key grant); plaintext never goes to
+the PDS; foryour.fans can decrypt everything it holds keys for (needed to
+serve and moderate, and said so to creators); revocation stops future
+access only, never copies already downloaded or decrypted.
 
 ---
 

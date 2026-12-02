@@ -335,6 +335,27 @@ it through `GET /media/:id/access`, which follows post entitlement.
 
 Both routes exist only while `ATPROTO_SPACES_ENABLED`; with it off, the card doesn't render.
 
+## Step 05c: copy audit (2026-12-02)
+
+Every user-facing statement about where subscriber-only content lives, who
+can read it and what revocation does was checked against the five claims
+step 05 forbids:
+
+1. content never leaves foryour.fans;
+2. Spaces encrypts by itself;
+3. downloaded content is revocable;
+4. migration erases historical public records;
+5. all creators are portable while some stay on legacy storage.
+
+| Where | Finding | Change |
+|---|---|---|
+| `components/creator/PostArticle.tsx` | "This post is only on foryour.fans" is false for a space post, which is stored (encrypted) in the creator's account. | Now: "This post isn't published publicly or to Bluesky's network. Only people with access can see it." |
+| `app/(marketing)/privacy/page.tsx` | Said nothing about where subscriber-only content is stored or who can read it. | New "Subscriber-only content" section: private database by default; with private storage, encrypted by foryour.fans in the creator's account, keys held by foryour.fans, what the host can see, readable by foryour.fans for serving and moderation, saved copies not recalled. |
+| `docs/final-architecture.md` Diagram 4 | Described a grant-only design where "ciphertext never leaves the PDS". | Redrawn as built: authoritative encrypted copy in the space, private ciphertext cache and key custody at foryour.fans, other apps get ciphertext and need our key grant. |
+| `lib/post.ts` `PUBLIC_POST_WARNING`, About page, home page, Hero | "Subscriber-only content is never published as a public record": true wherever users are. Space records aren't public, and the creator-owned public-repo gated path (which does publish ciphertext) is refused in production by `config/env.ts` (Phase 15). Since 04c the Spaces repository no longer falls back to it. | None. |
+| `components/creator/PrivateStoragePanel.tsx`, `lib/spaces.ts` (05b) | Written to these rules: who holds keys, what the host sees, saved copies aren't recalled, no prompt to change hosts, unsupported creators stay private with foryour.fans. | — |
+| `docs/creator-owned-pds.md`, `docs/atproto-spaces.md`, `docs/architecture.md` | "Revocable" there refers to grant records and future access; the docs already say copies already replicated or downloaded can't be erased. | None. |
+
 ## Not done in step 02 (blockers for step 03 and production)
 
 - **Live checks still missing:**
