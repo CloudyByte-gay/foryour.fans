@@ -33,6 +33,7 @@ import {
   AUDIENCE_SPACE_TYPE,
   createLexAudienceSpaceAdmin,
   createLexAudienceSpaceStore,
+  createLexKeyVaultStore,
   createLexSpaceBlobReader,
   createLexSpaceRepoPuller,
   createSigningKeyResolver,
@@ -42,6 +43,7 @@ import {
 import {
   AtprotoSpacesContentRepository,
   AudienceSpaceSyncer,
+  CreatorKeyVault,
   LikeService,
   PrivateContentRepository,
   SpaceLifecycle,
@@ -836,5 +838,54 @@ describe("Spaces live: step 06c space lifecycle on the real PDS", () => {
     expect(await prisma.contentKey.count({ where: { postId: post.id } })).toBe(0);
     // Gone from the PDS listing too.
     expect((await admin.listOwned(creatorDid)).map((s) => s.spaceUri)).not.toContain(space.spaceUri);
+  });
+});
+
+describe("Spaces live: creator key vault on the real PDS", () => {
+  const asCreator = async (did: string) => {
+    if (did !== creatorDid) throw new Error(`no session for ${did}`);
+    return creatorSession;
+  };
+
+  it("creates a personal-space vault, seals keys into it, and restores a lost key from it", async () => {
+    const creatorId = (await prisma.creator.findUniqueOrThrow({ where: { did: creatorDid } })).id;
+    const store = createLexKeyVaultStore(asCreator);
+    const vault = new CreatorKeyVault(prisma, {
+      store,
+      unwrapKey: (w) => unwrapContentKey(w, LIVE_WRAP_SECRET),
+      wrapKey: (k) => wrapContentKey(k, LIVE_WRAP_SECRET),
+      scryptLogN: 15,
+    });
+    for (let i = 0; i < 2; i++) {
+      await prisma.contentKey.create({
+        data: {
+          creatorId,
+          subjectUri: `at:space/${creatorDid}/fans.foryour.audience/3vault/${creatorDid}/fans.foryour.post/3v${i}${Date.now()}`,
+          subjectType: "post",
+          wrappedKey: wrapContentKey(generateContentKey(), LIVE_WRAP_SECRET),
+          audience: "SUBSCRIBERS",
+        },
+      });
+    }
+    const keysBefore = await prisma.contentKey.count({ where: { creatorId } });
+    const setUp = await vault.setUp(creatorId, "a long live passphrase");
+    expect(setUp).toMatchObject({ failed: 0, total: keysBefore });
+
+    // Really on the PDS: a recovery key and one record per content key.
+    const recovery = await store.getRecoveryKey(creatorDid);
+    expect((recovery!.sealedKey as { format: string }).format).toBe("foryour.fans/recovery-key");
+    expect((await store.listContentKeys(creatorDid)).length).toBe(keysBefore);
+    // Idempotent: setting up the vault twice keeps one vault.
+    await store.ensureVault(creatorDid);
+
+    // Lose one key from our database, then restore it from the creator's account.
+    const victim = await prisma.contentKey.findFirstOrThrow({ where: { creatorId }, orderBy: { createdAt: "desc" } });
+    const original = unwrapContentKey(victim.wrappedKey, LIVE_WRAP_SECRET);
+    await prisma.contentKey.delete({ where: { id: victim.id } });
+    await expect(vault.restore(creatorId, "not the live passphrase")).rejects.toThrow(/wrong passphrase/);
+    const restored = await vault.restore(creatorId, "a long live passphrase");
+    expect(restored).toMatchObject({ restored: 1, unreadable: 0 });
+    const back = await prisma.contentKey.findUniqueOrThrow({ where: { subjectUri: victim.subjectUri } });
+    expect(unwrapContentKey(back.wrappedKey, LIVE_WRAP_SECRET).equals(original)).toBe(true);
   });
 });

@@ -10,7 +10,7 @@ import {
   type PublishAtRecord,
   type SigningKeyResolver,
 } from "@foryour-fans/atproto";
-import { LikeService, type ContentRepository, type SpacePostBodies } from "@foryour-fans/content";
+import { LikeService, type ContentRepository, type CreatorKeyVault, type SpacePostBodies } from "@foryour-fans/content";
 import type { PrismaClient } from "@foryour-fans/database";
 import type { MediaProcessor, ObjectStorage } from "@foryour-fans/media";
 import type { KeyGrantService, PaymentProvider, PayoutProvider } from "@foryour-fans/subscriptions";
@@ -85,6 +85,8 @@ export interface BuildAppOptions {
   keyGrantService?: KeyGrantService;
   /** Spaces step 05: decrypts space post bodies for entitled viewers (needs CONTENT_KEY_WRAP_SECRET). */
   spacePostBodies?: SpacePostBodies;
+  /** Creator key vault (docs/creator-key-recovery.md). Present only with Spaces content. */
+  keyVault?: CreatorKeyVault;
   /** Phase 14 — automated report-triage hook; see @foryour-fans/moderation's classifiers/types.ts. */
   classifier: ContentClassifier;
   /** Phase 15 — see errorReporting.ts. Defaults to a real, logging-based reporter if omitted. */
@@ -115,6 +117,7 @@ export function buildApp({
   mediaProcessor,
   keyGrantService,
   spacePostBodies,
+  keyVault,
   classifier,
   errorReporter,
   resolveSpaceSigningKey,
@@ -299,6 +302,8 @@ export function buildApp({
         oauthClient,
         isProduction: env.NODE_ENV === "production",
         contentEnabled: env.ATPROTO_SPACES_CONTENT_ENABLED,
+        keyVault,
+        vaultRateLimitMax: env.NODE_ENV === "test" ? 200 : 5,
         creatorCohort: env.ATPROTO_SPACES_CREATOR_DIDS,
         supportedHosts: env.ATPROTO_SPACES_SUPPORTED_HOSTS,
       });

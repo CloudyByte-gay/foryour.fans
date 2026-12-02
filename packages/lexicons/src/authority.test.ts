@@ -68,12 +68,15 @@ describe("authority derivation", () => {
         nsids: [
           "fans.foryour.accessPolicy",
           "fans.foryour.audience",
+          "fans.foryour.keyVault",
           "fans.foryour.like",
           "fans.foryour.media",
           "fans.foryour.post",
           "fans.foryour.profile",
           "fans.foryour.serviceConfig",
           "fans.foryour.tier",
+          "fans.foryour.vaultContentKey",
+          "fans.foryour.vaultRecoveryKey",
         ],
       },
     ]);

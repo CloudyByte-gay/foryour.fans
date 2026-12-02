@@ -3,6 +3,7 @@ import {
   createLexAudienceSpaceStore,
   createOAuthClient,
   createSigningKeyResolver,
+  createLexKeyVaultStore,
   creatorSpacesScope,
   deleteRecord,
   fetchProfile,
@@ -21,6 +22,7 @@ import {
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
 import {
   AtprotoSpacesContentRepository,
+  CreatorKeyVault,
   SpacePostBodies,
   spacesRoutingFor,
   CreatorOwnedContentRepository,
@@ -153,6 +155,15 @@ const creatorOwnedDeps = {
   config: { sourceApp: "foryour.fans", gatedContentEnabled: gatedEnabled },
 };
 const spacesCreatorDids = new Set(env.ATPROTO_SPACES_CREATOR_DIDS);
+// Creator key vault: a sealed copy of each content key in the creator's own
+// account (docs/creator-key-recovery.md). Only with Spaces content.
+const keyVault = spacesContentEnabled
+  ? new CreatorKeyVault(prisma, {
+      store: createLexKeyVaultStore((did) => oauthClient.restore(did)),
+      unwrapKey: (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!),
+      wrapKey: (key: Buffer) => wrapContentKey(key, env.CONTENT_KEY_WRAP_SECRET!),
+    })
+  : undefined;
 const contentRepository: ContentRepository = spacesContentEnabled
   ? new AtprotoSpacesContentRepository(prisma, {
       ...creatorOwnedDeps,
@@ -168,6 +179,11 @@ const contentRepository: ContentRepository = spacesContentEnabled
         (await spacesRoutingFor(prisma, id)) !== "private",
       // objectStorage is declared below; only called at request time.
       readMediaBytes: (key) => objectStorage.getObjectBytes({ key }),
+      // Copy new keys into a set-up vault right away; the worker catches up.
+      onContentKeysChanged: async (creatorId) => {
+        const c = await prisma.creator.findUnique({ where: { id: creatorId }, select: { keyVaultPublicKey: true } });
+        if (c?.keyVaultPublicKey) await keyVault!.sync(creatorId);
+      },
     })
   : env.CREATOR_OWNED_PDS_ENABLED
     ? new CreatorOwnedContentRepository(prisma, creatorOwnedDeps)
@@ -237,6 +253,7 @@ const app = buildApp({
   mediaProcessor,
   keyGrantService,
   spacePostBodies,
+  keyVault,
   classifier,
   resolveSpaceSigningKey: env.ATPROTO_SPACES_ENABLED ? createSigningKeyResolver() : undefined,
 });

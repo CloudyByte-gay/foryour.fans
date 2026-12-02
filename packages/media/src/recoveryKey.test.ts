@@ -4,6 +4,7 @@ import {
   generateRecoveryKeyPair,
   KeyExportError,
   openKeyExport,
+  openKeyVaultDump,
   openRecoveryKey,
   passphraseIdentity,
   passphraseRecipient,
@@ -104,5 +105,24 @@ describe("sealed recovery key", () => {
     await expect(openRecoveryKey({ ...sealed, kdf: { ...sealed.kdf, logN: 30 } }, "a long recovery passphrase")).rejects.toThrow(
       /malformed/,
     );
+  });
+});
+
+describe("openKeyVaultDump (offline vault recovery)", () => {
+  it("opens every entry with just the passphrase, counting ones it can't", async () => {
+    const creator = generateRecoveryKeyPair();
+    const sealedKey = await sealRecoveryKey(creator, "a long recovery passphrase", FAST);
+    const entries = [];
+    for (const n of [1, 2]) {
+      entries.push({ sealed: await createKeyExport({ creatorDid: DID, keys: [key(n)] }, [recoveryKeyRecipient(creator.publicKey)]) });
+    }
+    const stranger = await createKeyExport({ creatorDid: DID, keys: [key(9)] }, [recoveryKeyRecipient(generateRecoveryKeyPair().publicKey)]);
+    const dump = JSON.parse(JSON.stringify({ recoveryKey: { sealedKey }, contentKeys: [...entries, { sealed: stranger }] }));
+
+    const opened = await openKeyVaultDump(dump, "a long recovery passphrase");
+    expect(opened.keys).toEqual([key(1), key(2)]);
+    expect(opened.unreadable).toBe(1);
+    await expect(openKeyVaultDump(dump, "wrong wrong wrong")).rejects.toThrow(/wrong passphrase/);
+    await expect(openKeyVaultDump({}, "a long recovery passphrase")).rejects.toThrow(/not a key vault dump/);
   });
 });

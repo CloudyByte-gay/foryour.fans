@@ -9,4 +9,5 @@ export * from "./records.js";
 export * from "./spaces.js";
 export * from "./spaceStore.js";
 export * from "./spaceAdmin.js";
+export * from "./keyVaultStore.js";
 export * from "./spacePuller.js";

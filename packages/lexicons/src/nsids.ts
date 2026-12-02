@@ -39,6 +39,9 @@ export const NSID = {
   embedImages: `${LEXICON_NAMESPACE}.embed.images`,
   like: `${LEXICON_NAMESPACE}.like`,
   audience: `${LEXICON_NAMESPACE}.audience`,
+  keyVault: `${LEXICON_NAMESPACE}.keyVault`,
+  vaultRecoveryKey: `${LEXICON_NAMESPACE}.vaultRecoveryKey`,
+  vaultContentKey: `${LEXICON_NAMESPACE}.vaultContentKey`,
 } as const;
 
 /**

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { creatorSpacesScope, BASE_OAUTH_SCOPE } from "@foryour-fans/atproto";
+import { creatorSpacesScope, BASE_OAUTH_SCOPE, type KeyVaultStore, type VaultRecord } from "@foryour-fans/atproto";
+import { CreatorKeyVault } from "@foryour-fans/content";
+import { unwrapContentKey, wrapContentKey } from "@foryour-fans/media";
 import type { OAuthSession } from "@atproto/oauth-client-node";
 import { afterAll, describe, expect, it } from "vitest";
 import { cleanupUser, loginAndBecomeCreator, newDid, prisma, redis, uniqueHandle, type TestSession } from "./helpers.js";
@@ -27,11 +29,12 @@ const SPACES_ENV = (cohort: string) => ({
 });
 
 /** A creator on a supported host, whose stored sign-in carries `scope`. */
-async function creatorWith(scope: string | null, opts: { inCohort?: boolean } = {}) {
+async function creatorWith(scope: string | null, opts: { inCohort?: boolean; keyVault?: CreatorKeyVault } = {}) {
   const did = newDid();
   const session = await loginAndBecomeCreator(uniqueHandle("spacesowner"), {
     did,
     env: SPACES_ENV(opts.inCohort === false ? "did:plc:someoneelse" : did),
+    keyVault: opts.keyVault,
     oauth: {
       restore: async () => {
         if (scope === null) throw new Error("no session");
@@ -161,5 +164,90 @@ describe("OAuth callback with a re-consent intent", () => {
     expect(res.statusCode).toBe(302);
     expect(res.headers.location).toMatch(/\/auth\/callback\?error=wrong_account$/);
     expect(await redis.get(`atproto:oauth:intent:${state}`)).toBeNull();
+  });
+});
+
+/** In-memory vault store; `fail` makes writes throw as a PDS without our grant would. */
+function memoryVault(): KeyVaultStore & { fail: boolean; vaults: Map<string, { recovery: Record<string, unknown> | null; keys: Map<string, Record<string, unknown>> }> } {
+  const vaults = new Map<string, { recovery: Record<string, unknown> | null; keys: Map<string, Record<string, unknown>> }>();
+  const store = {
+    fail: false,
+    vaults,
+    ensureVault: async (did: string) => {
+      if (store.fail) throw new Error("403 space scope missing");
+      if (!vaults.has(did)) vaults.set(did, { recovery: null, keys: new Map() });
+      return { spaceUri: `at:space/${did}/fans.foryour.keyVault/self` };
+    },
+    getRecoveryKey: async (did: string) => vaults.get(did)?.recovery ?? null,
+    putRecoveryKey: async (did: string, r: Record<string, unknown>) => void (vaults.get(did)!.recovery = JSON.parse(JSON.stringify(r))),
+    putContentKey: async (did: string, rkey: string, r: Record<string, unknown>) => void vaults.get(did)!.keys.set(rkey, JSON.parse(JSON.stringify(r))),
+    deleteContentKey: async (did: string, rkey: string) => void vaults.get(did)!.keys.delete(rkey),
+    listContentKeys: async (did: string): Promise<VaultRecord[]> => [...(vaults.get(did)?.keys.entries() ?? [])].map(([rkey, value]) => ({ rkey, value })),
+  };
+  return store;
+}
+
+describe("creator key vault routes", () => {
+  const WRAP = "spaces-creator-test-wrap-secret";
+  const vaultFor = (store: KeyVaultStore) =>
+    new CreatorKeyVault(prisma, { store, unwrapKey: (w) => unwrapContentKey(w, WRAP), wrapKey: (k) => wrapContentKey(k, WRAP), scryptLogN: 15 });
+  const post = (s: TestSession, url: string, passphrase: string) =>
+    s.app.inject({
+      method: "POST",
+      url,
+      cookies: { ff_session: s.sessionId },
+      headers: { "x-csrf-token": s.csrfToken },
+      payload: { passphrase },
+    });
+
+  it("status reports the vault; set-up fills it; restore puts back a lost key", async () => {
+    const store = memoryVault();
+    const s = await creatorWith(`${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}`, { keyVault: vaultFor(store) });
+    const creator = await prisma.creator.findUniqueOrThrow({ where: { did: s.did } });
+    const subjectUri = `at:space/${s.did}/fans.foryour.audience/3abc/${s.did}/fans.foryour.post/3p1`;
+    await prisma.contentKey.create({
+      data: { creatorId: creator.id, subjectUri, subjectType: "post", wrappedKey: wrapContentKey(Buffer.alloc(32, 7), WRAP), audience: "SUBSCRIBERS" },
+    });
+
+    expect((await status(s)).json().keyVault).toEqual({ setUp: false, setUpAt: null, keys: 1, inVault: 0 });
+
+    expect((await post(s, "/creators/me/key-vault", "short")).statusCode).toBe(400);
+    const setUp = await post(s, "/creators/me/key-vault", "a long creator passphrase");
+    expect(setUp.statusCode).toBe(200);
+    expect(setUp.json()).toMatchObject({ setUp: true, keys: 1, inVault: 1, written: 1, failed: 0 });
+    expect(JSON.stringify([...store.vaults.values()])).not.toContain("a long creator passphrase");
+
+    // Lose the key (an older backup), then restore it from the vault.
+    await prisma.contentKey.delete({ where: { subjectUri } });
+    expect((await post(s, "/creators/me/key-vault/restore", "not the right passphrase")).statusCode).toBe(403);
+    const restored = await post(s, "/creators/me/key-vault/restore", "a long creator passphrase");
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json()).toMatchObject({ restored: 1 });
+    const back = await prisma.contentKey.findUniqueOrThrow({ where: { subjectUri } });
+    expect(unwrapContentKey(back.wrappedKey, WRAP).equals(Buffer.alloc(32, 7))).toBe(true);
+    await prisma.contentKey.deleteMany({ where: { creatorId: creator.id } });
+  });
+
+  it("explains a write the account refused, and needs CSRF, a session and early access", async () => {
+    const store = memoryVault();
+    store.fail = true;
+    const s = await creatorWith(`${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}`, { keyVault: vaultFor(store) });
+    const refused = await post(s, "/creators/me/key-vault", "a long creator passphrase");
+    expect(refused.statusCode).toBe(502);
+    expect(refused.json().error.message).toMatch(/permission/);
+
+    const noCsrf = await s.app.inject({ method: "POST", url: "/creators/me/key-vault", cookies: { ff_session: s.sessionId }, payload: { passphrase: "a long creator passphrase" } });
+    expect(noCsrf.statusCode).toBe(403);
+    const anon = await s.app.inject({ method: "POST", url: "/creators/me/key-vault", payload: { passphrase: "a long creator passphrase" } });
+    expect(anon.statusCode).toBe(401);
+
+    const outside = await creatorWith(`${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}`, { inCohort: false, keyVault: vaultFor(memoryVault()) });
+    expect((await post(outside, "/creators/me/key-vault", "a long creator passphrase")).statusCode).toBe(409);
+    expect((await status(outside)).json().keyVault).toBeNull();
+  });
+
+  it("restore says when there's no vault yet", async () => {
+    const s = await creatorWith(`${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}`, { keyVault: vaultFor(memoryVault()) });
+    expect((await post(s, "/creators/me/key-vault/restore", "a long creator passphrase")).statusCode).toBe(404);
   });
 });

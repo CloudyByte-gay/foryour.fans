@@ -5,6 +5,8 @@ import {
   type AudienceSpaceAdmin,
   type AudienceSpaceInspection,
   type AudienceSpaceStore,
+  type KeyVaultStore,
+  type VaultRecord,
   type SpaceBlobReader,
   type SpaceRepoHead,
   type SpaceRepoPull,
@@ -186,4 +188,44 @@ export class FakeBlobReader implements SpaceBlobReader {
     if (!bytes) throw new Error(`BlobNotFound ${cid}`);
     return bytes;
   };
+}
+
+/** In-memory KeyVaultStore: one vault per DID. `failWith` makes every write throw. */
+export class FakeKeyVaultStore implements KeyVaultStore {
+  readonly vaults = new Map<string, { recoveryKey: Record<string, unknown> | null; keys: Map<string, Record<string, unknown>> }>();
+  failWith: Error | null = null;
+  putCalls = 0;
+
+  private vault(did: string) {
+    const v = this.vaults.get(did);
+    if (!v) throw new Error(`SpaceNotFound: no vault for ${did}`);
+    return v;
+  }
+
+  ensureVault = async (did: string) => {
+    if (!this.vaults.has(did)) this.vaults.set(did, { recoveryKey: null, keys: new Map() });
+    return { spaceUri: `at:space/${did}/fans.foryour.keyVault/self` };
+  };
+
+  getRecoveryKey = async (did: string) => this.vaults.get(did)?.recoveryKey ?? null;
+
+  putRecoveryKey = async (did: string, record: Record<string, unknown>) => {
+    if (this.failWith) throw this.failWith;
+    this.vault(did).recoveryKey = JSON.parse(JSON.stringify(record)) as Record<string, unknown>;
+  };
+
+  putContentKey = async (did: string, rkey: string, record: Record<string, unknown>) => {
+    if (this.failWith) throw this.failWith;
+    this.putCalls++;
+    // Round-trip through JSON, as a PDS stores it.
+    this.vault(did).keys.set(rkey, JSON.parse(JSON.stringify(record)) as Record<string, unknown>);
+  };
+
+  deleteContentKey = async (did: string, rkey: string) => {
+    if (this.failWith) throw this.failWith;
+    this.vault(did).keys.delete(rkey);
+  };
+
+  listContentKeys = async (did: string): Promise<VaultRecord[]> =>
+    [...(this.vaults.get(did)?.keys.entries() ?? [])].map(([rkey, value]) => ({ rkey, value }));
 }

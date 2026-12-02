@@ -13,7 +13,8 @@ import {
 import { afterAll, describe, expect, it } from "vitest";
 import { AtprotoSpacesContentRepository } from "./atprotoSpacesRepository.js";
 import { FakePds } from "./fakePds.js";
-import { FakeBlobReader, FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js";
+import { FakeBlobReader, FakeKeyVaultStore, FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js";
+import { CreatorKeyVault } from "./keyVault.js";
 import { SpacePostBodies } from "./spaceBodies.js";
 import type { PostRecord } from "./types.js";
 
@@ -68,7 +69,7 @@ describe.skipIf(!CONTAINER)("recovery rehearsal: backup restore with keys", () =
     await prisma.$disconnect();
   });
 
-  it("a restored database serves pre-backup posts and media with the wrap secret, and nothing written after the backup", async () => {
+  it("a restored database serves pre-backup content with the wrap secret; later posts need the key vault", async () => {
     const u = await prisma.user.create({ data: { did, handle: `${randomUUID().slice(0, 8)}.test` } });
     const creator = await prisma.creator.create({ data: { userId: u.id, did } });
     const store = new FakeSpaceStore();
@@ -153,5 +154,24 @@ describe.skipIf(!CONTAINER)("recovery rehearsal: backup restore with keys", () =
       where: { repoSync: { audienceSpace: { creatorId: creator.id } }, skipReason: { not: null } },
     });
     expect(copy.skipReason).toBe("no-content-key");
+
+    // With a key vault (docs/creator-key-recovery.md) the same post comes back:
+    // the creator's account kept a sealed copy of its key. The vault is filled
+    // on the live database (where the key exists), then restored into the
+    // restored one with the creator's passphrase.
+    const vaultStore = new FakeKeyVaultStore();
+    const vaultDeps = {
+      store: vaultStore,
+      unwrapKey: (w: string) => unwrapContentKey(w, WRAP),
+      wrapKey: (k: Buffer) => wrapContentKey(k, WRAP),
+      scryptLogN: 15,
+    };
+    await new CreatorKeyVault(prisma, vaultDeps).setUp(creator.id, "rehearsal vault passphrase");
+    const restoredVault = new CreatorKeyVault(db, vaultDeps);
+    expect(await restoredVault.restore(creator.id, "rehearsal vault passphrase")).toMatchObject({ restored: 1, present: 3 });
+    const [resync] = await new AudienceSpaceSyncer(db, { puller: new FakePuller(store), graceMs: 0 }).syncAll({ creatorDids: [did], full: true });
+    expect(resync).toMatchObject({ ok: true, skipped: 0 });
+    const recovered = await db.post.findFirstOrThrow({ where: { creatorId: creator.id, sourceUri: { not: null }, id: { notIn: before.map((p) => p.id) } } });
+    expect((await bodies(WRAP).reveal(asRecords([recovered])))[0]!.text).toBe("after backup");
   });
 });

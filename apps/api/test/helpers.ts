@@ -1,6 +1,6 @@
 import { completeFakeLogin } from "./fakes.js";
 import { randomUUID } from "node:crypto";
-import { LikeService, PrivateContentRepository, type ContentRepository, type SpacePostBodies } from "@foryour-fans/content";
+import { LikeService, PrivateContentRepository, type ContentRepository, type CreatorKeyVault, type SpacePostBodies } from "@foryour-fans/content";
 import { getPrismaClient, type PrismaClient } from "@foryour-fans/database";
 import { FakeObjectStorage, fixedResultMediaProcessor, type MediaProcessor, type ObjectStorage } from "@foryour-fans/media";
 import { PassthroughContentClassifier } from "@foryour-fans/moderation";
@@ -143,6 +143,8 @@ export interface LoginOverrides {
   keyGrantService?: KeyGrantService;
   /** Spaces step 05 tests: decrypts space post bodies for entitled viewers. */
   spacePostBodies?: SpacePostBodies;
+  /** Key vault tests: the creator key vault service. */
+  keyVault?: CreatorKeyVault;
   /** Sign in as this DID instead of a fresh one. */
   did?: string;
   /** Env vars on top of testEnv() (e.g. turning Spaces on). */
@@ -194,6 +196,7 @@ export async function loginNewUser(handle: string, overrides: LoginOverrides = {
     mediaProcessor,
     keyGrantService: overrides.keyGrantService,
     spacePostBodies: overrides.spacePostBodies,
+    keyVault: overrides.keyVault,
     classifier: new PassthroughContentClassifier(),
   });
 

@@ -1,0 +1,22 @@
+{
+  "lexicon": 1,
+  "id": "fans.foryour.vaultRecoveryKey",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "The creator's recovery key, in their key vault: an X25519 key pair whose private half is sealed under the creator's passphrase (format foryour.fans/recovery-key v1). Content keys in the vault are sealed to its public half.",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "required": ["sealedKey", "createdAt"],
+        "properties": {
+          "sealedKey": {
+            "type": "unknown",
+            "description": "A foryour.fans/recovery-key v1 object. Only the creator's passphrase opens it."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}
