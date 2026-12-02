@@ -198,7 +198,7 @@ the final image.
 | Space store | `packages/atproto/src/spaceStore.ts` | `AudienceSpaceStore` and `createLexAudienceSpaceStore(getAgent)`: create a managedspace space with a caller-minted TID skey (idempotent on `SpaceAlreadyExists`), put and delete records in the creator's own repo in it |
 | Record URIs | `spaceRecordUri()` in `spaces.ts` | `at:space/<authority>/<type>/<skey>/<author>/<collection>/<rkey>`, known before the write |
 | Repository | `packages/content/src/atprotoSpacesRepository.ts` | Extends `CreatorOwnedContentRepository`; overrides only the gated publish and retract hooks |
-| Flag | `ATPROTO_SPACES_CONTENT_ENABLED` | Requires `ATPROTO_SPACES_ENABLED` and `CREATOR_OWNED_GATED_CONTENT_ENABLED`; both are refused in production |
+| Flag | `ATPROTO_SPACES_CONTENT_ENABLED` | Requires `ATPROTO_SPACES_ENABLED` (refused in production), `CREATOR_OWNED_PDS_ENABLED` and `CONTENT_KEY_WRAP_SECRET`. Since step 06a it no longer requires the public-repo `CREATOR_OWNED_GATED_CONTENT_ENABLED` |
 
 How a gated post is stored, for a creator in `ATPROTO_SPACES_CREATOR_DIDS`
 whose PDS host is in `ATPROTO_SPACES_SUPPORTED_HOSTS`:

@@ -89,6 +89,8 @@ function makeRepo(
   pds: FakePds,
   store: FakeSpaceStore,
   isSpacesCreator: (c: { did: string }) => boolean = () => true,
+  // Step 06a: the production-shaped config leaves the public-repo PoC off.
+  gatedContentEnabled = false,
 ): AtprotoSpacesContentRepository {
   return new AtprotoSpacesContentRepository(prisma, {
     publishAtRecord: pds.publish,
@@ -96,7 +98,7 @@ function makeRepo(
     readAtRecord: pds.read,
     listAtRecords: pds.list,
     crypto,
-    config: { sourceApp: "foryour.fans", gatedContentEnabled: true },
+    config: { sourceApp: "foryour.fans", gatedContentEnabled },
     spaceStore: store,
     managingApp: MANAGING_APP,
     isSpacesCreator,
@@ -120,7 +122,7 @@ afterAll(async () => {
 });
 
 describe("AtprotoSpacesContentRepository", () => {
-  it("refuses to construct without gated content + crypto", () => {
+  it("refuses to construct without crypto", () => {
     expect(
       () =>
         new AtprotoSpacesContentRepository(prisma, {
@@ -135,14 +137,17 @@ describe("AtprotoSpacesContentRepository", () => {
           isSpacesCreator: () => true,
           readMediaBytes,
         }),
-    ).toThrow(/gatedContentEnabled/);
+    ).toThrow(/ContentCrypto/);
   });
 
-  it("writes a gated post encrypted into the audience space and nothing into the public repo", async () => {
+  it.each([
+    ["off", false],
+    ["on", true],
+  ])("writes a gated post encrypted into the audience space and nothing into the public repo (public-repo PoC %s)", async (_label, gatedContentEnabled) => {
     const creator = await makeCreator();
     const pds = new FakePds();
     const store = new FakeSpaceStore();
-    const repo = makeRepo(pds, store);
+    const repo = makeRepo(pds, store, () => true, gatedContentEnabled);
 
     const post = await repo.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text: "for subscribers only" });
 
@@ -202,11 +207,14 @@ describe("AtprotoSpacesContentRepository", () => {
     );
   });
 
-  it("a creator not routed to a space keeps gated posts private in Postgres, never in the public repo", async () => {
+  it.each([
+    ["off", false],
+    ["on", true],
+  ])("a creator not routed to a space keeps gated posts private in Postgres, never in the public repo (public-repo PoC %s)", async (_label, gatedContentEnabled) => {
     const creator = await makeCreator();
     const pds = new FakePds();
     const store = new FakeSpaceStore();
-    const repo = makeRepo(pds, store, () => false);
+    const repo = makeRepo(pds, store, () => false, gatedContentEnabled);
 
     const post = await repo.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text: "stays private" });
 

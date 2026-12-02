@@ -348,9 +348,11 @@ record. Fixed in 05d.
   7. **Video over 5 MB** can't go into a space.
   8. **Rehearsals owed:** backup restore with keys, rebuild without legacy
      bodies or S3, account migration between PDS hosts.
-  9. **Production config:** Spaces content requires
-     `CREATOR_OWNED_GATED_CONTENT_ENABLED`, which production refuses (it also
-     enables the public-repo gated path). Step 06 must decouple them.
+  9. ~~**Production config:** Spaces content requires
+     `CREATOR_OWNED_GATED_CONTENT_ENABLED`.~~ Closed in code by step 06a: it
+     now needs only `CREATOR_OWNED_PDS_ENABLED` and `CONTENT_KEY_WRAP_SECRET`.
+     The production refusal of `ATPROTO_SPACES_ENABLED` stays until step 06
+     is authorized with a GO.
   10. **Lifecycle not handled:** `SpaceDeleted`, policy drift, orphaned empty
       spaces, and retirement (deleting retained snapshots and legacy copies).
   11. **Independent product blockers** unrelated to Spaces: no real payment
@@ -359,8 +361,9 @@ record. Fixed in 05d.
 
   A reviewable staging canary plan is in
   [the canary runbook](./spaces-canary-runbook.md). Production rollout
-  (step 06) needs its own authorization and gaps 1–3 and 9 closed at
-  minimum.
+  (step 06) needs its own authorization and gaps 1–3 closed at minimum
+  (9 is closed in code). Step 06 preparation is in
+  [the rollout record](./spaces-rollout.md).
 
 If the project chooses to self-host the PDS, gap 2 becomes a policy decision
 for this project rather than a dependency on another host.

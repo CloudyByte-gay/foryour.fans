@@ -90,8 +90,11 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
   private readonly readMediaBytes: AtprotoSpacesContentRepositoryDeps["readMediaBytes"];
 
   constructor(prisma: PrismaClient, deps: AtprotoSpacesContentRepositoryDeps) {
-    if (!deps.config.gatedContentEnabled || !deps.crypto) {
-      throw new Error("AtprotoSpacesContentRepository requires gatedContentEnabled and a ContentCrypto implementation");
+    // `config.gatedContentEnabled` is the public-repo PoC switch. This class
+    // never takes that path (publishGatedPost is overridden and
+    // gatedPostsStayPrivate ignores the flag), so it needs only the crypto.
+    if (!deps.crypto) {
+      throw new Error("AtprotoSpacesContentRepository requires a ContentCrypto implementation");
     }
     super(prisma, deps);
     this.spaceStore = deps.spaceStore;
@@ -279,8 +282,13 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
     }
   }
 
+  /**
+   * A gated post leaves Postgres only for a space creator, and only into
+   * their space. Deliberately not `super`: that answers whether the
+   * public-repo PoC is on, which must never matter here.
+   */
   protected override async gatedPostsStayPrivate(creator: Creator): Promise<boolean> {
-    return (await super.gatedPostsStayPrivate(creator)) || !(await this.isSpacesCreator(creator));
+    return !this.crypto || !(await this.isSpacesCreator(creator));
   }
 
   protected override async retractPdsRecords(did: string, post: Post): Promise<void> {
