@@ -33,6 +33,9 @@ describe("/.well-known/did.json", () => {
     expect(vm.type).toBe("Multikey");
     expect(vm.publicKeyMultibase).toMatch(/^z/);
     expect(doc.alsoKnownAs).toBeUndefined();
+    // Spaces: space hosts resolve our managingApp to the API behind /api.
+    const spaces = doc.service.find((s: { id: string }) => s.id === "#foryour_fans_spaces");
+    expect(spaces.serviceEndpoint).toBe(`${service.serviceEndpoint}/api`);
   });
 });
 

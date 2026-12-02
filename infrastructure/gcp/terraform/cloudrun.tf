@@ -7,6 +7,7 @@ locals {
     S3_ACCESS_KEY_ID          = google_secret_manager_secret.app["s3-access-key-id"].secret_id
     S3_SECRET_ACCESS_KEY      = google_secret_manager_secret.app["s3-secret-access-key"].secret_id
     ADMIN_DIDS                = google_secret_manager_secret.app["admin-dids"].secret_id
+    CONTENT_KEY_WRAP_SECRET   = google_secret_manager_secret.app["content-key-wrap"].secret_id
   }
 }
 
@@ -72,7 +73,7 @@ resource "google_cloud_run_v2_service" "api" {
       }
 
       dynamic "env" {
-        for_each = local.api_env
+        for_each = merge(local.api_env, local.spaces_env)
         content {
           name  = env.key
           value = env.value

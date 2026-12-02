@@ -12,19 +12,31 @@ locals {
     HOST      = "0.0.0.0"
     # PORT is injected automatically by Cloud Run (from ports.container_port
     # in cloudrun.tf) and is rejected if set explicitly on a v2 service.
-    PUBLIC_URL                          = var.site_url
-    CORS_ORIGIN                         = var.site_url
-    ATPROTO_OAUTH_MODE                  = "hosted"
-    ALLOW_FAKE_WEBHOOKS                 = "false"
-    PAYMENT_PROVIDER                    = "fake"
-    PAYOUT_PROVIDER                     = "fake"
-    CREATOR_OWNED_PDS_ENABLED           = "false"
+    PUBLIC_URL          = var.site_url
+    CORS_ORIGIN         = var.site_url
+    ATPROTO_OAUTH_MODE  = "hosted"
+    ALLOW_FAKE_WEBHOOKS = "false"
+    PAYMENT_PROVIDER    = "fake"
+    PAYOUT_PROVIDER     = "fake"
+    # Spaces content builds on the creator-owned repository (variables.tf).
+    CREATOR_OWNED_PDS_ENABLED           = var.spaces_enabled ? "true" : "false"
     CREATOR_OWNED_GATED_CONTENT_ENABLED = "false"
     S3_ENDPOINT                         = "https://storage.googleapis.com"
     S3_REGION                           = "auto"
     S3_BUCKET                           = google_storage_bucket.media.name
     S3_FORCE_PATH_STYLE                 = "true"
   }
+
+  # atproto Spaces. The managing app is our did:web plus the service id its
+  # DID document advertises (packages/lexicons/authority/did.json).
+  spaces_managing_app = "${var.lexicon_authority_did}#foryour_fans_spaces"
+  spaces_env = var.spaces_enabled ? {
+    ATPROTO_SPACES_ENABLED         = "true"
+    ATPROTO_SPACES_CONTENT_ENABLED = "true"
+    ATPROTO_SPACES_MANAGING_APP    = local.spaces_managing_app
+    ATPROTO_SPACES_CREATOR_DIDS    = var.spaces_creator_dids
+    ATPROTO_SPACES_SUPPORTED_HOSTS = var.spaces_supported_hosts
+  } : {}
 }
 
 # APIs this stack needs. disable_on_destroy = false so a `terraform destroy`

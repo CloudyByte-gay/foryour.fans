@@ -213,6 +213,13 @@ describe("committed authority artifact (packages/lexicons/authority/)", () => {
     expect(didDoc.alsoKnownAs).toBeUndefined(); // a schema authority, never a handle
   });
 
+  it("did.json advertises the Spaces managing-app service under /api", () => {
+    const pds = didDoc.service.find((s: { id: string }) => s.id === "#atproto_pds");
+    const spaces = didDoc.service.find((s: { id: string }) => s.id === "#foryour_fans_spaces");
+    expect(spaces).toBeDefined();
+    expect(spaces.serviceEndpoint).toBe(`${pds.serviceEndpoint}/api`);
+  });
+
   it("the committed CAR is signed by the did.json key and matches the compiled schemas", async () => {
     const didKey = multikeyToDidKey(
       didDoc.verificationMethod.find((m: { id: string }) => m.id.endsWith("#atproto")).publicKeyMultibase,

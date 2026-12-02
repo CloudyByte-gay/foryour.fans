@@ -24,6 +24,11 @@ export const AUTHORITY_DID_DOCUMENT = {
       "id": "#atproto_pds",
       "type": "AtprotoPersonalDataServer",
       "serviceEndpoint": "https://foryour.fans"
+    },
+    {
+      "id": "#foryour_fans_spaces",
+      "type": "ForyourFansSpacesManagingApp",
+      "serviceEndpoint": "https://foryour.fans/api"
     }
   ]
 } as const;

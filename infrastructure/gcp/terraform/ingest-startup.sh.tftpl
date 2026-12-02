@@ -27,7 +27,7 @@ secret() {
 
 DB_URL=$(secret "${secret_id}")
 
-docker rm -f cloudsql-proxy postgres ffans-ingest >/dev/null 2>&1 || true
+docker rm -f cloudsql-proxy postgres ffans-ingest ffans-space-sync >/dev/null 2>&1 || true
 
 %{ if vm_postgres ~}
 # --- Postgres on the dedicated data disk (database.tf) ---------------------
@@ -81,3 +81,27 @@ docker run -d --name ffans-ingest --restart=always --network=host \
   -e INDEX_BSKY_POSTS=false \
   "$API_IMAGE" \
   node apps/api/dist/ingest.js
+
+%{ if spaces_enabled ~}
+# --- atproto Spaces sync worker (apps/api/src/spaceSync.ts) ----------------
+# Same image. Reads creators' audience spaces with their OAuth sessions, so it
+# needs the real Redis (shared refresh lock), the OAuth signing key and the
+# content-key wrap secret, exactly like the API.
+docker run -d --name ffans-space-sync --restart=always --network=host \
+  -e NODE_ENV=development \
+  -e LOG_LEVEL=info \
+  -e DATABASE_URL="$DB_URL" \
+  -e REDIS_URL="$(secret "${redis_secret_id}")" \
+  -e PUBLIC_URL="${public_url}" \
+  -e ATPROTO_OAUTH_MODE=hosted \
+  -e ATPROTO_OAUTH_PRIVATE_KEY="$(secret "${oauth_secret_id}")" \
+  -e CONTENT_KEY_WRAP_SECRET="$(secret "${wrap_secret_id}")" \
+  -e CREATOR_OWNED_PDS_ENABLED=true \
+  -e ATPROTO_SPACES_ENABLED=true \
+  -e ATPROTO_SPACES_CONTENT_ENABLED=true \
+  -e ATPROTO_SPACES_MANAGING_APP="${spaces_managing_app}" \
+  -e ATPROTO_SPACES_CREATOR_DIDS="${spaces_creator_dids}" \
+  -e ATPROTO_SPACES_SUPPORTED_HOSTS="${spaces_supported_hosts}" \
+  "$API_IMAGE" \
+  node apps/api/dist/spaceSync.js
+%{ endif ~}
