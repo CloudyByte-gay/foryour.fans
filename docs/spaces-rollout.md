@@ -1,0 +1,142 @@
+# Spaces rollout (step 06)
+
+**Status (2026-12-02): prepared, not executed.** The owner asked to start
+step 06. [The step 06 prompt](../prompts/spaces/06-rollout.md) allows
+production changes only with explicit authorization *and* a current production
+GO with every gate met. Production readiness is still **DEFER**
+([readiness report](./spaces-production-readiness.md)), so no production config
+was changed, no real account or content was touched and nothing was deleted.
+This file holds the evidence and the decisions a GO needs.
+
+## Upstream revalidation (2026-12-02)
+
+| Item | Pinned | Latest on npm | Note |
+|---|---|---|---|
+| `@atproto/lex-space` | 0.1.0 | 0.1.0 | |
+| `@atproto/lex` | 0.8.0 | 0.8.0 | |
+| `@atproto/pds` (reference host) | 0.6.1 | 0.6.1 | |
+| `@atproto/oauth-client-node` | ^0.5.4 | 0.5.22 | Range already admits latest |
+
+- Spaces moved to public beta on 2026-12-01. No upstream security review or
+  audit has been published; the alpha post's "not undergone careful security
+  review" warning has not been withdrawn. Readiness gap 1 stays open.
+- [bluesky-social/atproto#5491](https://github.com/bluesky-social/atproto/issues/5491)
+  is still open: proposal 0016 describes repo-host `registerNotify`
+  subscriptions the API doesn't expose. This bears on gap 5 (sync freshness
+  for other apps' writes).
+- `checkAccess`, `memberspace.*` and `com.atproto.space.*` are not described as
+  frozen. Recheck before any GO.
+
+## Launch blockers independent of Spaces
+
+Production cannot run this app at all yet. `config/env.ts` refuses
+`NODE_ENV=production` with `PAYMENT_PROVIDER=fake` or `PAYOUT_PROVIDER=fake`,
+and no real processor exists. Age verification and KYC vendors are also
+unselected ([final architecture](./final-architecture.md)). These come before
+any Spaces rollout.
+
+## Decisions the owner must record before a GO
+
+Step 06 says not to invent these. Each is open.
+
+| Decision | Value |
+|---|---|
+| Operator (runs `migrate:spaces`, watches dashboards) | _open_ |
+| Recovery owner (rollback, key escrow access) | _open_ |
+| Initial cohort (DIDs, with written creator opt-in) | _open_ |
+| PDS host(s) and their adult-content policy, or self-host decision | _open_ (readiness gap 2) |
+| Load thresholds (`checkAccess`, credential mints, read path) | _open_ (no measurements yet, gap 6) |
+| Alert thresholds | _open_ |
+| Stop thresholds (halt expansion, start rollback) | _open_ |
+| Soak duration and widening criteria | _open_ |
+| Retention window for snapshots and legacy copies | _open_ |
+| Backup and key-recovery evidence (restore rehearsed with keys) | _open_ (gap 8) |
+
+## Readiness gaps at a glance
+
+From the readiness report. Production rollout needs 1–3 closed at minimum.
+
+| # | Gap | Status |
+|---|---|---|
+| 1 | Independent security review | Open |
+| 2 | Host adult-content policy, or self-host | Open |
+| 3 | Second reference PDS, then a third-party beta host | Open |
+| 4 | Push revocation for other apps (10-min credential bound) | Open |
+| 5 | `notifySpaceUpdate` sync freshness | Open (upstream #5491) |
+| 6 | Load measurements | Open |
+| 7 | Video over 5 MB | Open; such items are held back and stay private |
+| 8 | Restore, rebuild-without-legacy and PDS-migration rehearsals | Open |
+| 9 | Spaces content coupled to the public-repo gated PoC | **Closed in code (06a)** |
+| 10 | Lifecycle: `SpaceDeleted`, policy drift, retirement | Open |
+| 11 | Payments, payouts, age verification, KYC | Open (see above) |
+
+## Prepared in step 06
+
+- **06a: config decoupling.** `ATPROTO_SPACES_CONTENT_ENABLED` needs
+  `CREATOR_OWNED_PDS_ENABLED` and `CONTENT_KEY_WRAP_SECRET`, not the public-repo
+  PoC flag. The Spaces repository never writes gated content to a public
+  repo, whatever that flag says.
+- **06b: no-write inventory.** `pnpm --filter @foryour-fans/api inventory:spaces`
+  (`node dist/scripts/inventorySpaces.js`). It runs the `migrate:spaces` dry-run
+  plan in a READ ONLY Postgres transaction, with stub dependencies that throw
+  on any space, OAuth, storage or key access. It reads only `DATABASE_URL`, so
+  it works where Spaces is off and `loadEnv()` would refuse. It prints counts
+  and DIDs only.
+
+  ```sh
+  node apps/api/dist/scripts/inventorySpaces.js \
+    [--creators did:plc:a,did:plc:b] [--cohort did:plc:a] [--hosts pds.example.com]
+  ```
+
+  Without `--creators` it covers every creator with a live gated post. The
+  output shows, per creator, legacy, PoC and in-space posts, legacy media count
+  and bytes, what would be created, and why items would be held back
+  (`media-too-large`, `media-shared-across-audiences`, and so on).
+
+### Dry-run evidence so far
+
+- Synthetic only. Against the local development database, with
+  `NODE_ENV=production`, the inventory exited 0 and reported 2 creators,
+  0 eligible and 0 legacy gated posts. Unit tests cover the plan, eligibility,
+  held-back media and the read-only transaction (`spacesMigration.test.ts`,
+  "rollout inventory").
+- **Not run against production.** That is an operator action against real
+  data. It is read-only, but it should still be run by the recorded operator
+  once one is named, with the output kept with this file.
+
+## Production config at GO (not applied)
+
+The only code change a GO needs is removing the `ATPROTO_SPACES_ENABLED`
+production refine in `apps/api/src/config/env.ts`, in a PR of its own that
+links the GO decision. Keep the refine that refuses
+`CREATOR_OWNED_GATED_CONTENT_ENABLED` in production: the public-repo PoC stays
+off. Then:
+
+```sh
+ATPROTO_SPACES_ENABLED=true
+ATPROTO_SPACES_CONTENT_ENABLED=true
+CREATOR_OWNED_PDS_ENABLED=true
+CREATOR_OWNED_GATED_CONTENT_ENABLED=false
+CONTENT_KEY_WRAP_SECRET=<production secret, escrowed with the recovery owner>
+ATPROTO_SPACES_MANAGING_APP=<production did#serviceId>
+ATPROTO_SPACES_ALLOWED_CLIENT_IDS=<production client-metadata URL>
+ATPROTO_SPACES_SUPPORTED_HOSTS=<host(s) from the decision table>
+ATPROTO_SPACES_CREATOR_DIDS=<initial cohort from the decision table>
+```
+
+The global flag permits routing only. Each creator still needs consent,
+copy, verify and a fenced cutover per [the canary runbook](./spaces-canary-runbook.md),
+and creators outside the cohort stay on their recorded backend. Any stop
+threshold means halting expansion and running the rehearsed rollback
+(`migrate:spaces --rollback`). Never use a public fallback or a flag-only
+rollback.
+
+## Not in scope until separately authorized
+
+- Executing any of the above in production.
+- Legacy cleanup: deleting verified redundant source bodies and objects,
+  snapshots, obsolete flags and code. That needs its own authorization after
+  the retention window and recovery criteria are met.
+- Marking migration complete. That needs portable bodies and all media
+  (including video over 5 MB), private views rebuilt without legacy sources,
+  and proven recovery.

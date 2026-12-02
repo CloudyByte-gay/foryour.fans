@@ -16,6 +16,7 @@
     "start:space-sync": "node dist/spaceSync.js",
     "migrate:pds": "node dist/scripts/migrateToPds.js",
     "migrate:spaces": "node dist/scripts/migrateToSpaces.js",
+    "inventory:spaces": "node dist/scripts/inventorySpaces.js",
     "lint": "eslint -c ../../eslint.config.js src test --max-warnings=0",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.typecheck.json",
