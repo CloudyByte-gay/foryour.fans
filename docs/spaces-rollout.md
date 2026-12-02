@@ -50,7 +50,8 @@ Step 06 says not to invent these. Each is open.
 | Stop thresholds (halt expansion, start rollback) | _open_ |
 | Soak duration and widening criteria | _open_ |
 | Retention window for snapshots and legacy copies | _open_ |
-| Backup and key-recovery evidence (restore rehearsed with keys) | _open_ (gap 8) |
+| Backup and key-recovery evidence (restore rehearsed with keys) | Rehearsed on synthetic data (06d); production backup and wrap-secret escrow _open_ |
+| Recovery point for space content (keys live only in Postgres, so it equals backup frequency) | _open_ (see [recovery rehearsal](./spaces-recovery-rehearsal.md)) |
 
 ## Readiness gaps at a glance
 
@@ -65,7 +66,7 @@ From the readiness report. Production rollout needs 1–3 closed at minimum.
 | 5 | `notifySpaceUpdate` sync freshness | Open (upstream #5491) |
 | 6 | Load measurements | Open |
 | 7 | Video over 5 MB | Open; such items are held back and stay private |
-| 8 | Restore, rebuild-without-legacy and PDS-migration rehearsals | Open |
+| 8 | Restore, rebuild-without-legacy and PDS-migration rehearsals | **Restore and rebuild done (06d)**; PDS migration open |
 | 9 | Spaces content coupled to the public-repo gated PoC | **Closed in code (06a)** |
 | 10 | Lifecycle: `SpaceDeleted`, policy drift, retirement | **Mostly closed in code (06c)**; retirement and alerting open |
 | 11 | Payments, payouts, age verification, KYC | Open (see above) |

@@ -346,8 +346,12 @@ record. Fixed in 05d.
   6. **No load measurements** of `checkAccess`, credential minting or the read
      path at projected subscriber counts.
   7. **Video over 5 MB** can't go into a space.
-  8. **Rehearsals owed:** backup restore with keys, rebuild without legacy
-     bodies or S3, account migration between PDS hosts.
+  8. **Rehearsals:** backup restore with keys, and rebuild without legacy
+     bodies or S3, are done (step 06d,
+     [recovery rehearsal](./spaces-recovery-rehearsal.md)). Finding: keys live
+     only in Postgres, so **the recovery point for space content is the last
+     database backup**. Still owed: account migration between PDS hosts
+     (needs gap 3).
   9. ~~**Production config:** Spaces content requires
      `CREATOR_OWNED_GATED_CONTENT_ENABLED`.~~ Closed in code by step 06a: it
      now needs only `CREATOR_OWNED_PDS_ENABLED` and `CONTENT_KEY_WRAP_SECRET`.

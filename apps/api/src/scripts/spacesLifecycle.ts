@@ -1,13 +1,17 @@
 import "dotenv/config";
+import { safeFetchWrap } from "@atproto-labs/fetch-node";
 import {
   createLexAudienceSpaceAdmin,
+  createLexSpaceBlobReader,
+  createLexSpaceRepoPuller,
   createOAuthClient,
   creatorSpacesScope,
   OAUTH_REFRESH_LOCK_PREFIX,
 } from "@foryour-fans/atproto";
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
-import { SpaceLifecycle } from "@foryour-fans/content";
+import { SpaceLifecycle, SpaceMediaRestorer } from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
+import { decryptBytes, S3ObjectStorage, unwrapContentKey } from "@foryour-fans/media";
 import { createRedisRequestLock, getRedisClient } from "@foryour-fans/shared";
 import pino from "pino";
 import { loadEnv } from "../config/env.js";
@@ -23,6 +27,9 @@ import { loadEnv } from "../config/env.js";
  *       Put back the managedspace policy naming us (policy drift).
  *   ... --delete-orphans [--execute]
  *       Delete orphaned spaces the creator never wrote to.
+ *   ... --restore-media [--execute]
+ *       Step 06d: put space media back into object storage where the object
+ *       is missing (decrypted from the space, size-checked). Never deletes.
  *   ... --confirm-deleted at:space/... [--execute]
  *       The PDS no longer finds this space and you have established it is
  *       gone (not a host move): re-check, then drop our copy of it.
@@ -45,6 +52,7 @@ let creators: string[] = [];
 let restore: string | undefined;
 let confirmGone: string | undefined;
 let deleteOrphans = false;
+let restoreMedia = false;
 let execute = false;
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
@@ -52,6 +60,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--restore-policy") restore = argv[++i];
   else if (a === "--confirm-deleted") confirmGone = argv[++i];
   else if (a === "--delete-orphans") deleteOrphans = true;
+  else if (a === "--restore-media") restoreMedia = true;
   else if (a === "--execute") execute = true;
   else {
     log.error(`Unknown argument: ${a}`);
@@ -99,6 +108,27 @@ try {
     output = restore
       ? { mode: "restore-policy", execute, result: await lifecycle.restorePolicy(target, { execute }) }
       : { mode: "confirm-deleted", execute, result: await lifecycle.confirmDeleted(target, { execute }) };
+  } else if (restoreMedia) {
+    const getAgent = (did: string) => oauthClient.restore(did);
+    const fetch = safeFetchWrap({ responseMaxSize: 32 * 1024 * 1024, allowImplicitRedirect: true }) as typeof globalThis.fetch;
+    const storage = new S3ObjectStorage({
+      endpoint: env.S3_ENDPOINT,
+      region: env.S3_REGION,
+      accessKeyId: env.S3_ACCESS_KEY_ID,
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+      bucket: env.S3_BUCKET,
+      forcePathStyle: env.S3_FORCE_PATH_STYLE,
+    });
+    const restorer = new SpaceMediaRestorer(prisma, {
+      puller: createLexSpaceRepoPuller({ getAgent, fetch }),
+      blobReader: createLexSpaceBlobReader({ getAgent, fetch }),
+      unwrapKey: (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!),
+      decryptBytes: (payload, key) => decryptBytes(payload as Parameters<typeof decryptBytes>[0], key),
+      readMediaBytes: (key) => storage.getObjectBytes({ key }).catch(() => null),
+      writeMediaBytes: (key, bytes, contentType) => storage.putObjectBytes({ key, bytes, contentType }),
+      log: (level, message, context) => log[level](context, message),
+    });
+    output = { mode: "restore-media", execute, creators: await restorer.restore({ creatorDids: creators, execute }) };
   } else if (deleteOrphans) {
     output = { mode: "delete-orphans", execute, orphans: await lifecycle.deleteOrphans(creators, { execute }) };
   } else {

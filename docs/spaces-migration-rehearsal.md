@@ -312,10 +312,10 @@ The copy-job tests cover:
 
 ## Still to do in step 04
 
-- **Rehearsal still owed:**
-  - a backup restore with keys (DB dump + object storage + wrap secret → a fresh instance serves the migrated content);
-  - rebuilding from Spaces with legacy bodies and S3 removed;
-  - a second PDS.
+- **Rehearsal:** the backup restore with keys, and the rebuild from Spaces
+  with legacy bodies and S3 removed, are done in step 06d
+  ([recovery rehearsal](./spaces-recovery-rehearsal.md)). A second PDS is
+  still owed.
 - **Retirement (runbook step 8)** is not built: deleting retained snapshots and
   legacy objects after the rollback window. It needs explicit cleanup
   authorization.
