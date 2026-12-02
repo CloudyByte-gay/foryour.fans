@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { getPrismaClient, type PrismaClient } from "@foryour-fans/database";
-import { encryptBytes, encryptText, generateContentKey, wrapContentKey } from "@foryour-fans/media";
+import { decryptText, encryptBytes, encryptText, generateContentKey, unwrapContentKey, wrapContentKey } from "@foryour-fans/media";
 import { NSID } from "@foryour-fans/lexicons";
 import { afterAll, describe, expect, it } from "vitest";
 import { AtprotoSpacesContentRepository } from "./atprotoSpacesRepository.js";
 import { FakePds } from "./fakePds.js";
 import { FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js";
+import { SpacePostBodies } from "./spaceBodies.js";
 import { AudienceSpaceSyncer } from "./spaceSync.js";
-import type { ContentCrypto } from "./types.js";
+import type { ContentCrypto, PostRecord } from "./types.js";
 
 const prisma: PrismaClient = getPrismaClient();
 const GRACE_MS = 60_000;
@@ -229,6 +230,7 @@ describe("AudienceSpaceSyncer", () => {
       deletedAt: null,
     });
     expect(rebuilt.createdAt.toISOString()).toBe(original.createdAt.toISOString());
+    expect((rebuilt.spaceBodyCache as { cid?: string } | null)?.cid).toBe(original.sourceCid);
     expect(rebuilt.contentKey?.subjectUri).toBe(original.sourceUri);
     expect(rebuilt.media.map((m) => m.mediaAssetId)).toEqual([asset.id]);
   });
@@ -256,6 +258,31 @@ describe("AudienceSpaceSyncer", () => {
     const cleared = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } });
     expect(cleared).toMatchObject({ sourceUri: null, sourceCid: null, pdsBlobCid: null, encrypted: false });
     expect(await prisma.contentKey.count({ where: { subjectUri: published.sourceUri! } })).toBe(0);
+  });
+
+  it("refreshes the served body when another client rewrites a post with our key", async () => {
+    const { creator, repo, store, sync } = await setup();
+    const post = await repo.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text: "original" });
+    await sync();
+    const row = await prisma.post.findUniqueOrThrow({ where: { id: post.id }, include: { contentKey: true } });
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId: creator.id } });
+    // Another client holding the key re-encrypts new text into the same record.
+    const key = unwrapContentKey(row.contentKey!.wrappedKey, "space-sync-test-wrap-secret");
+    const enc = encryptText("rewritten elsewhere", key);
+    const old = store.records.get(row.sourceUri!) as Record<string, unknown>;
+    await store.putSpaceRecord(creator.did, space.spaceUri, {
+      collection: NSID.post,
+      rkey: row.sourceUri!.split("/").pop()!,
+      record: { ...old, encryptedBody: { algorithm: enc.algorithm, keyRef: row.sourceUri, iv: enc.iv, ciphertext: enc.ciphertext } },
+    });
+
+    expect(await sync()).toMatchObject({ applied: 1 });
+    const bodies = new SpacePostBodies(prisma, {
+      unwrapKey: (w) => unwrapContentKey(w, "space-sync-test-wrap-secret"),
+      decryptText: (p, k) => decryptText(p as Parameters<typeof decryptText>[0], k),
+    });
+    const [shown] = await bodies.reveal([{ id: post.id, text: "", visibility: "SUBSCRIBERS" } as PostRecord]);
+    expect(shown!.text).toBe("rewritten elsewhere");
   });
 
   it("follows a record's CID when another client rewrites it", async () => {

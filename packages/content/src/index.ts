@@ -48,3 +48,5 @@ export type { CreatorMigrationReport, MigrationCrypto, PostClass, SpacesMigrator
 export { isSpacesMigrationFenceError, spacesRoutingFor } from "./spacesRouting.js";
 export type { SpacesRouting } from "./spacesRouting.js";
 export type { CutoverReport, RollbackReport } from "./spacesMigration.js";
+export { SpacePostBodies } from "./spaceBodies.js";
+export type { RevealedPost, SpaceBodyCache, SpacePostBodiesDeps } from "./spaceBodies.js";

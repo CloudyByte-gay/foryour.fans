@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui";
 import { relativeTime } from "@/lib/format";
-import { POST_VISIBILITY_META, bskyAppUrl, type UnlockedPostView } from "@/lib/post";
+import { BODY_UNAVAILABLE_TEXT, POST_VISIBILITY_META, bskyAppUrl, type UnlockedPostView } from "@/lib/post";
 import type { CommentsPage } from "@/lib/comments";
 import { MediaGallery } from "@/components/media/MediaGallery";
 import { toGalleryItems } from "@/lib/mediaItems";
@@ -104,7 +104,11 @@ export function PostArticle({
 
   const body = (
     <>
-      <div className="mt-4 whitespace-pre-line text-[15px] leading-relaxed">{view.text}</div>
+      {view.bodyUnavailable ? (
+        <p className="mt-4 text-[15px] italic text-muted">{BODY_UNAVAILABLE_TEXT}</p>
+      ) : (
+        <div className="mt-4 whitespace-pre-line text-[15px] leading-relaxed">{view.text}</div>
+      )}
       {view.media.length > 0 && (
         <MediaGallery items={toGalleryItems(view.media, { nsfw: view.containsAdultContent })} />
       )}

@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@foryour-fans/database";
-import type { ContentRepository } from "@foryour-fans/content";
+import type { ContentRepository, SpacePostBodies } from "@foryour-fans/content";
 import {
   DashboardRangeError,
   getCreatorDashboard,
@@ -10,11 +10,13 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../plugins/session.js";
+import { revealBodies } from "./posts.js";
 
 export interface DashboardRoutesOptions {
   prisma: PrismaClient;
   contentRepository: ContentRepository;
   payoutProvider: PayoutProvider;
+  spacePostBodies?: SpacePostBodies;
 }
 
 const DEFAULT_RANGE_DAYS = 30;
@@ -42,7 +44,7 @@ function defaultRange(): { start: Date; end: Date } {
  */
 export async function dashboardRoutes(
   app: FastifyInstance,
-  { prisma, contentRepository, payoutProvider }: DashboardRoutesOptions,
+  { prisma, contentRepository, payoutProvider, spacePostBodies }: DashboardRoutesOptions,
 ): Promise<void> {
   app.get("/creators/me/dashboard", { preHandler: [requireSession] }, async (request, reply) => {
     const creator = await prisma.creator.findUnique({ where: { did: request.session!.did } });
@@ -79,10 +81,12 @@ export async function dashboardRoutes(
     return {
       ...dashboard,
       payout: payoutAccount ? { status: payoutAccount.status, provider: payoutAccount.provider } : null,
-      recentPosts: recentPosts.map((post) => ({
+      // The creator's own posts: always entitled, so space bodies are revealed.
+      recentPosts: (await revealBodies(spacePostBodies, recentPosts)).map((post) => ({
         id: post.id,
         visibility: post.visibility,
         text: post.text,
+        ...(post.bodyUnavailable ? { bodyUnavailable: true as const } : {}),
         mediaCount: post.media.length,
         createdAt: post.createdAt,
       })),

@@ -304,6 +304,25 @@ Evidence: 12 unit tests (`spaceSync.test.ts`, a fake puller that diffs through `
   test uses a password session, which has full access.
 - No retry or cleanup for an orphaned empty space after a failed row insert.
 
+## Step 05a: serving space posts to entitled viewers
+
+Before step 05, nothing could show a space post's body. Postgres keeps
+`text: ""` for it, and the web app has no decryption path, so subscribers
+would have seen blank posts. The server now decrypts for viewers who pass
+the entitlement check, the same key custody the key grant already relies on
+(foryour.fans can decrypt what it wraps keys for; the readiness review's
+threat model says so).
+
+| Piece | What |
+|---|---|
+| `Post.spaceBodyCache` | Private cache of the space record's `encryptedBody` and CID. **Ciphertext only**: reading it needs the post's ContentKey, which needs `CONTENT_KEY_WRAP_SECRET`, so a database leak alone reveals no bodies. |
+| Writers | Publish and edit (`AtprotoSpacesContentRepository`, in the same transaction as the row and key); migration copy (stored on the item and checked at verification as `body-cache`) and cutover; the sync worker when another client rewrites a record or a row is rebuilt. Cleared when a post leaves the space path (made public, rolled back, made private). |
+| `SpacePostBodies.reveal` | Decrypts space posts for an already-entitled viewer. Called by `GET /posts/:id`, `GET /creators/:id/posts`, both feeds, the dashboard, and create/edit responses, always after `checkPostAccess` (locked stubs never reach it). |
+| Unreadable | No cache, a cache for a different CID than the row's, no key, or a failed decrypt → `text: ""` with `bodyUnavailable: true`. The web app says "This post can't be shown right now", and the edit page refuses to start from an empty body (saving would overwrite the post). Never a fallback to anything public. |
+
+Media is unchanged: app object storage still holds the plaintext and serves
+it through `GET /media/:id/access`, which follows post entitlement.
+
 ## Not done in step 02 (blockers for step 03 and production)
 
 - **Live checks still missing:**

@@ -31,6 +31,8 @@ export interface DashboardRecentPost {
   id: string;
   visibility: PostVisibility;
   text: string;
+  /** See OwnPost.bodyUnavailable. */
+  bodyUnavailable?: boolean;
   mediaCount: number;
   createdAt: string;
 }
