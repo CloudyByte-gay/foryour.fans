@@ -3,8 +3,8 @@
   "did": "did:web:foryour.fans",
   "serviceEndpoint": "https://foryour.fans",
   "collection": "com.atproto.lexicon.schema",
-  "commitCid": "bafyreihl2guq4bkjd3wx3pojsfqu7yd24kzglugrb3647wtypddtifxkba",
-  "rev": "35wy6zw4u63sp",
+  "commitCid": "bafyreibpuz72cvptp3r46fcafpdg4ro7lsa7bu73yl6qgpdkx6fskpzvdy",
+  "rev": "3sc5p4dlmntrm",
   "signingKey": {
     "provenance": "dev",
     "didKey": "did:key:zQ3shmBo1CxYLXQpKZz2Gp6qtUTmuUCk6k2Z2Y23CWXjLbbNj",
@@ -15,12 +15,15 @@
     "fans.foryour.accessPolicy",
     "fans.foryour.audience",
     "fans.foryour.embed.images",
+    "fans.foryour.keyVault",
     "fans.foryour.like",
     "fans.foryour.media",
     "fans.foryour.post",
     "fans.foryour.profile",
     "fans.foryour.serviceConfig",
-    "fans.foryour.tier"
+    "fans.foryour.tier",
+    "fans.foryour.vaultContentKey",
+    "fans.foryour.vaultRecoveryKey"
   ],
   "txtRecords": [
     {
@@ -36,11 +39,14 @@
     "fans.foryour.accessPolicy": "bafyreiasvotaye2ia4rtqbmnuanlhbewezghqt4hsmpaznmmxp66sd2rse",
     "fans.foryour.audience": "bafyreich4vuxpvyre5jhfwxlytbloitktjmyaky4mguhlwfjw6z57oxdpe",
     "fans.foryour.embed.images": "bafyreigde3armd4w73evotqonflh7oxlw7mnrcnub7brtu3izrmo6k64eu",
+    "fans.foryour.keyVault": "bafyreiepgfrmzr52keuya2q2tp35tlp6y3nnmjb3pg6fhcfkw4ly2gitea",
     "fans.foryour.like": "bafyreife33jdwnk6uj5q6cuq7ltletp6iw26tdgogx2rnxzflquosnhrmm",
     "fans.foryour.media": "bafyreifnoiiwlzranjnshhlk6csrqni2quq5rm37vwkvzrodisvtlgjc2i",
     "fans.foryour.post": "bafyreievzs4zskmqfk6m5ixl3c5fe32yufo3ny5ksvjjc4qcudlrymfhne",
     "fans.foryour.profile": "bafyreiafvnfe3lndhahnmoiotji7zvreysnb5llhqsepvnmevds5wxtnqq",
     "fans.foryour.serviceConfig": "bafyreibqrty4djgd66kgcrhirxvk4q4bpzpvdxlilmrtvkh66kxh6ueinq",
-    "fans.foryour.tier": "bafyreiafmllkvedpcl4y55qgbwkde4abexvt7amyyl65v46qun7qi7ovli"
+    "fans.foryour.tier": "bafyreiafmllkvedpcl4y55qgbwkde4abexvt7amyyl65v46qun7qi7ovli",
+    "fans.foryour.vaultContentKey": "bafyreifk7qwbnbdk2y73sahdfuywra24fudniadg6oeu54t2l37z7lrry4",
+    "fans.foryour.vaultRecoveryKey": "bafyreiaep6hri5nevt242nolajwvbgpakoam6tf5fyngkun7usuqnvvd5i"
   }
 }

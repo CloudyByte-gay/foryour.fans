@@ -8,6 +8,8 @@ import {
   SpaceServiceAuthError,
   audienceSpaceUri,
   creatorSpacesScope,
+  KEY_VAULT_SPACE_TYPE,
+  keyVaultUri,
   isSupportedSpacesHost,
   parseSpaceRef,
   verifyCheckAccessAuth,
@@ -70,15 +72,29 @@ describe("space identities", () => {
 });
 
 describe("creatorSpacesScope", () => {
-  it("is a valid space scope covering create + manage on the creator's own audience spaces", () => {
-    const scope = creatorSpacesScope();
-    const parsed = SpacePermission.fromString(scope);
-    expect(parsed).not.toBeNull();
-    expect(parsed!.spaceType).toBe(AUDIENCE_SPACE_TYPE);
-    expect(parsed!.authority).toBe("self");
-    expect(parsed!.matches({ spaceType: AUDIENCE_SPACE_TYPE, authority: "self", skey: "x", manage: "create" })).toBe(true);
+  it("is two space scopes: create + manage on the creator's own audience spaces, and their key vault", () => {
+    const [audience, vault, ...rest] = creatorSpacesScope().split(" ");
+    expect(rest).toEqual([]);
+    const a = SpacePermission.fromString(audience!);
+    expect(a).not.toBeNull();
+    expect(a!.spaceType).toBe(AUDIENCE_SPACE_TYPE);
+    expect(a!.authority).toBe("self");
+    expect(a!.matches({ spaceType: AUDIENCE_SPACE_TYPE, authority: "self", skey: "x", manage: "create" })).toBe(true);
     // Never other space types.
-    expect(parsed!.matches({ spaceType: "com.example.forum", authority: "self", skey: "x", manage: "create" })).toBe(false);
+    expect(a!.matches({ spaceType: "com.example.forum", authority: "self", skey: "x", manage: "create" })).toBe(false);
+
+    const v = SpacePermission.fromString(vault!);
+    expect(v!.spaceType).toBe(KEY_VAULT_SPACE_TYPE);
+    expect(v!.matches({ spaceType: KEY_VAULT_SPACE_TYPE, authority: "self", skey: "self", manage: "create" })).toBe(true);
+    expect(v!.matches({ spaceType: KEY_VAULT_SPACE_TYPE, authority: "self", skey: "self", action: "read" })).toBe(true);
+    // Record writes are scoped to the space type's declared collections at
+    // token issuance (withDefaultCollections), as for the audience scope.
+    // The vault can't be deleted or re-policied through our grant.
+    expect(v!.matches({ spaceType: KEY_VAULT_SPACE_TYPE, authority: "self", skey: "self", manage: "delete" })).toBe(false);
+  });
+
+  it("names the key vault by the creator's DID", () => {
+    expect(keyVaultUri(AUTHORITY)).toBe(`at:space/${AUTHORITY}/${KEY_VAULT_SPACE_TYPE}/self`);
   });
 });
 

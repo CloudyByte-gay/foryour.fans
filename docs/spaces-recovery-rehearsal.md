@@ -49,8 +49,11 @@ Result (2026-12-02, passed):
   and skips it (`no-content-key`). It stays in the creator's account as
   ciphertext nobody can read, including us.
 
-**The recovery point for space content is the last database backup.** This
-is the main finding. Ways to narrow it, none of them built:
+**The recovery point for space content is the last database backup, unless
+the creator has a key vault.** This was the main finding. The key vault
+(docs/creator-key-recovery.md, built afterwards) closes it: the same
+rehearsal, with a vault, recovers the post written after the backup.
+Before the vault: Ways to narrow it, none of them built:
 - back up `content_keys` more often than the rest of the database (it is
   small and append-mostly);
 - write the key export (PR #39) into the creator's own `keyVault` space as

@@ -3,8 +3,9 @@
 Status (2026-12-01):
 
 - **(a) Passphrase export: implemented.**
-- **(b) Copy kept in the creator's own space: designed, not built.** It is
-  blocked on the Spaces gates in
+- **(b) Copy kept in the creator's own account: implemented (2026-12-02),
+  disabled like the rest of Spaces.** See [Key vault as built](#key-vault-as-built).
+  It stays behind the Spaces gates in
   [`spaces-production-readiness.md`](./spaces-production-readiness.md).
 
 Gated posts on the creator-owned path are encrypted with per-post AES-256-GCM
@@ -199,11 +200,78 @@ It is the smallest possible first Spaces use: a personal space with no
 subscribers and no `managedspace`. That makes it a good first staging
 experiment once step 02 opens.
 
+## Key vault as built
+
+This differs from the design above in one way: the vault holds **one sealed
+record per content key**, not a whole export rewritten on every change.
+Per-key records give four things:
+- constant work per post;
+- no 1 MiB record limit;
+- a key reaches the vault as its post is published;
+- deleting a key deletes one record.
+
+| Piece | As built |
+|---|---|
+| Space | `fans.foryour.keyVault`, skey `self`, `com.atproto.personalspace.policy` |
+| `fans.foryour.vaultRecoveryKey` (rkey `self`) | `{ sealedKey: <foryour.fans/recovery-key v1>, createdAt }` |
+| `fans.foryour.vaultContentKey` (rkey `k` + 40 hex chars of SHA-256(subjectUri)) | `{ subjectUri, subjectType, sealed: <content-key export v1, keyCount 1, x25519 recipient>, createdAt }` |
+| OAuth | A second token in `creatorSpacesScope()`: `space:fans.foryour.keyVault`, authority `self`, read/create/update/delete, manage `create` (it can't delete or re-policy the vault) |
+| Code | `CreatorKeyVault` (packages/content `keyVault.ts`), `createLexKeyVaultStore` (packages/atproto), routes in `apps/api/src/routes/spacesCreator.ts` |
+
+**Flow:**
+
+1. **Set up.** `POST /creators/me/key-vault { passphrase }`.
+   1. The server generates an X25519 recovery key and seals its private half
+      under the passphrase.
+   2. It creates the vault and writes the sealed recovery key to it.
+   3. It keeps only the public half (`Creator.keyVaultPublicKey`).
+   4. It seals every existing content key into the vault.
+
+   Calling it again replaces the recovery key and re-seals everything.
+2. **Keep it current.**
+   - Publishing or editing a gated post seals its new keys straight away
+     (`onContentKeysChanged`).
+   - Each sync worker pass catches up anything that failed, and removes
+     copies of keys we no longer hold.
+   - `ContentKey.vaultRecipient` records which recovery key each copy is
+     sealed to.
+   - A failed vault write never fails a publish.
+3. **Restore into foryour.fans.** `POST /creators/me/key-vault/restore { passphrase }`.
+   1. It opens the vault and recreates every key our database lacks.
+   2. It never overwrites a key we hold.
+   3. It skips a TIER key whose tier no longer exists, because restoring it
+      tier-less would make it subscribers-wide.
+   4. A full space sync then rebuilds the posts.
+4. **Recover without foryour.fans.** Read the two record types from your
+   account with any atproto client, then:
+
+   ```sh
+   node packages/media/dist/scripts/openKeyExport.js vault.json > keys.json
+   # vault.json = { "recoveryKey": <vaultRecoveryKey value>, "contentKeys": [<vaultContentKey value>, …] }
+   ```
+
+**Trust:**
+- **The passphrase and the private half reach our server once, in memory,
+  at set-up and restore.** This is the same trust as the passphrase export:
+  we already hold every content key. The vault gives creators independence
+  from us, not confidentiality from us.
+- **The host stores only sealed material.** Sealing new keys needs only the
+  public half, so we can't open the vault later without the passphrase.
+- **A lost passphrase can't be recovered.** Setting up again with a new
+  passphrase re-seals every key we still hold.
+
+**What it fixes.** The step 06d rehearsal found that a post written after
+the last database backup was unrecoverable, because its key only lived in
+Postgres. With a vault, the same rehearsal recovers that post: restore,
+then a full sync (`backupRestore.rehearsal.test.ts`). It is live-tested on
+PDS 0.6.1: personal-space creation, sealed records, and restore after key
+loss.
+
 ## Not done yet
 
 - **Web UI.** There is no creator-settings screen for exporting yet. The
   creator-owned path itself is dev-only.
-- **Import.** There is no endpoint to restore keys into a new foryour.fans
-  instance. A rebuilding service reads the export directly with `openKeyExport`.
+- ~~**Import.**~~ Done for vault copies: `POST /creators/me/key-vault/restore`.
+  A passphrase *export* file still has no import endpoint.
 - **Key rotation and `CONTENT_KEY_WRAP_SECRET` rotation.** Both are out of
   scope here.

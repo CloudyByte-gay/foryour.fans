@@ -51,7 +51,7 @@ Step 06 says not to invent these. Each is open.
 | Soak duration and widening criteria | _open_ |
 | Retention window for snapshots and legacy copies | _open_ |
 | Backup and key-recovery evidence (restore rehearsed with keys) | Rehearsed on synthetic data (06d); production backup and wrap-secret escrow _open_ |
-| Recovery point for space content (keys live only in Postgres, so it equals backup frequency) | _open_ (see [recovery rehearsal](./spaces-recovery-rehearsal.md)) |
+| Recovery point for space content | Equals backup frequency **unless the creator set up a key vault** (built; see [creator key recovery](./creator-key-recovery.md)). _Open_: whether to require a vault before a creator's first space post |
 
 ## Readiness gaps at a glance
 

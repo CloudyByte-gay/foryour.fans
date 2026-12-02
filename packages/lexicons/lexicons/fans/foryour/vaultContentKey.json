@@ -1,0 +1,28 @@
+{
+  "lexicon": 1,
+  "id": "fans.foryour.vaultContentKey",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "One content key in the creator's key vault: a foryour.fans/content-key-export v1 file holding exactly one key, sealed to the creator's recovery key. The record key is derived from `subjectUri`.",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["subjectUri", "subjectType", "sealed", "createdAt"],
+        "properties": {
+          "subjectUri": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "The encrypted record this key opens (a space record URI, or an at:// URI for older posts)."
+          },
+          "subjectType": { "type": "string", "knownValues": ["post", "media"], "maxLength": 32 },
+          "sealed": {
+            "type": "unknown",
+            "description": "A foryour.fans/content-key-export v1 file with keyCount 1 and an x25519 recipient."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

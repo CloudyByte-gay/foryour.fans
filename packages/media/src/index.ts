@@ -43,6 +43,7 @@ export {
   generateRecoveryKeyPair,
   headerAad,
   openKeyExport,
+  openKeyVaultDump,
   openRecoveryKey,
   passphraseIdentity,
   passphraseRecipient,

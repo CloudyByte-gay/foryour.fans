@@ -5,9 +5,11 @@ import {
   isSupportedSpacesHost,
   type OAuthClientLike,
 } from "@foryour-fans/atproto";
-import { spacesRoutingFor } from "@foryour-fans/content";
+import { KeyVaultNotSetUpError, MIN_VAULT_PASSPHRASE_LENGTH, spacesRoutingFor, type CreatorKeyVault } from "@foryour-fans/content";
+import { KeyExportError } from "@foryour-fans/media";
+import { z } from "zod";
 import type { PrismaClient, SpacesMigrationState } from "@foryour-fans/database";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
 import { requireCsrf, requireSession } from "../plugins/session.js";
 import { OAUTH_COOKIE, OAUTH_INTENT_PREFIX } from "./auth.js";
@@ -18,6 +20,13 @@ import { OAUTH_COOKIE, OAUTH_INTENT_PREFIX } from "./auth.js";
  *   GET  /creators/me/spaces          status (never space URIs or keys)
  *   POST /creators/me/spaces/consent  start the re-consent that grants the
  *                                     `space:` scope (same callback as login)
+ *   POST /creators/me/key-vault       set up (or replace) the recovery key and
+ *                                     fill the creator's key vault
+ *   POST /creators/me/key-vault/restore  put back keys we lost, from the vault
+ *
+ * The key-vault routes take the creator's passphrase. It is used for that
+ * one request and never stored or logged (request bodies aren't logged);
+ * each request runs scrypt, so they're rate limited.
  *
  * Registered only when ATPROTO_SPACES_ENABLED (refused in production).
  * Moving existing posts is operator-run (`migrate:spaces`); creators see
@@ -30,6 +39,10 @@ export interface SpacesCreatorRoutesOptions {
   isProduction: boolean;
   /** ATPROTO_SPACES_CONTENT_ENABLED: whether posts can be stored in spaces at all. */
   contentEnabled: boolean;
+  /** Present only with Spaces content. */
+  keyVault?: CreatorKeyVault;
+  /** Per-IP limit on the passphrase routes (each runs scrypt). */
+  vaultRateLimitMax?: number;
   creatorCohort: readonly string[];
   supportedHosts: readonly string[];
 }
@@ -55,6 +68,8 @@ export interface CreatorSpacesStatus {
     postsHeldBack: number;
     switchedAt: string | null;
   };
+  /** The creator's key vault: a sealed copy of each content key in their own account. */
+  keyVault: { setUp: boolean; setUpAt: string | null; keys: number; inVault: number } | null;
 }
 
 const MOVE_STATUS: Record<SpacesMigrationState, CreatorMoveStatus> = {
@@ -67,10 +82,13 @@ const MOVE_STATUS: Record<SpacesMigrationState, CreatorMoveStatus> = {
   RETIRED: "done",
 };
 
-/** True if an OAuth scope string includes the creator space permission. */
+/** True if an OAuth scope string includes every creator space permission (audience spaces and key vault). */
 export function grantsCreatorSpaces(scope: string | undefined): boolean {
   if (!scope) return false;
-  return scope.split(/\s+/).includes(creatorSpacesScope());
+  const granted = new Set(scope.split(/\s+/));
+  return creatorSpacesScope()
+    .split(" ")
+    .every((p) => granted.has(p));
 }
 
 export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesCreatorRoutesOptions): Promise<void> {
@@ -128,6 +146,7 @@ export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesC
       permission,
       newPostsStoredIn: !unavailableReason && routing !== "private" ? "your-account" : "foryour-fans",
       move,
+      keyVault: options.keyVault && !unavailableReason ? await options.keyVault.status(creator.id) : null,
     };
     return status;
   });
@@ -155,6 +174,66 @@ export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesC
     } catch (error) {
       request.log.warn({ err: error }, "failed to start spaces consent");
       return reply.status(502).send({ error: { message: "Couldn't reach your account's server. Try again.", statusCode: 502 } });
+    }
+  });
+
+  const passphraseBody = z.object({ passphrase: z.string().min(MIN_VAULT_PASSPHRASE_LENGTH, `Use at least ${MIN_VAULT_PASSPHRASE_LENGTH} characters.`).max(1024) });
+  const vaultRoute = { preHandler: [requireSession, requireCsrf], config: { rateLimit: { max: options.vaultRateLimitMax ?? 5, timeWindow: "1 minute" } } };
+
+  /** Resolves the session's creator for a vault route, or replies with why not. */
+  const vaultCreator = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!options.keyVault) {
+      void reply.status(501).send({ error: { message: "Key vaults aren't available.", statusCode: 501 } });
+      return null;
+    }
+    const creator = await prisma.creator.findUnique({ where: { did: request.session!.did } });
+    if (!creator) {
+      void reply.status(404).send({ error: { message: "Not a creator yet.", statusCode: 404 } });
+      return null;
+    }
+    if (eligibility(creator)) {
+      void reply.status(409).send({ error: { message: "Private storage on your account isn't available to you yet.", statusCode: 409 } });
+      return null;
+    }
+    return creator;
+  };
+
+  app.post("/creators/me/key-vault", vaultRoute, async (request, reply) => {
+    const creator = await vaultCreator(request, reply);
+    if (!creator) return reply;
+    const body = passphraseBody.safeParse(request.body);
+    if (!body.success) {
+      return reply.status(400).send({ error: { message: body.error.issues[0]?.message ?? "Invalid input.", statusCode: 400 } });
+    }
+    try {
+      const result = await options.keyVault!.setUp(creator.id, body.data.passphrase);
+      return { ...(await options.keyVault!.status(creator.id)), written: result.written, failed: result.failed };
+    } catch (error) {
+      request.log.warn({ err: error }, "key vault set-up failed");
+      return reply
+        .status(502)
+        .send({ error: { message: "Couldn't write to your account. Check you've given permission, then try again.", statusCode: 502 } });
+    }
+  });
+
+  app.post("/creators/me/key-vault/restore", vaultRoute, async (request, reply) => {
+    const creator = await vaultCreator(request, reply);
+    if (!creator) return reply;
+    const body = passphraseBody.safeParse(request.body);
+    if (!body.success) {
+      return reply.status(400).send({ error: { message: body.error.issues[0]?.message ?? "Invalid input.", statusCode: 400 } });
+    }
+    try {
+      return await options.keyVault!.restore(creator.id, body.data.passphrase);
+    } catch (error) {
+      if (error instanceof KeyVaultNotSetUpError) {
+        return reply.status(404).send({ error: { message: "There's no key vault in your account yet.", statusCode: 404 } });
+      }
+      if (error instanceof KeyExportError) {
+        return reply.status(403).send({ error: { message: "That passphrase doesn't open your key vault.", statusCode: 403 } });
+      }
+      request.log.warn({ err: error }, "key vault restore failed");
+      return reply.status(502).send({ error: { message: "Couldn't read your account. Try again.", statusCode: 502 } });
     }
   });
 }

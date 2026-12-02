@@ -61,22 +61,31 @@ export function audienceSpaceUri(authorityDid: string, skey: string): string {
   return new SpaceRef(authorityDid, AUDIENCE_SPACE_TYPE, skey).toString();
 }
 
+/** Spaces type of the creator's key vault (personal space, key `self`). */
+export const KEY_VAULT_SPACE_TYPE = "fans.foryour.keyVault";
+
 /**
- * The `space:` OAuth scope a creator grants foryour.fans so it can create
- * their audience spaces (authority `self`), set their managedspace policy,
- * and write records into them. Fans need no `space:` scope: under
- * managedspace, read access is decided by our `checkAccess`, and the app
- * syncs as a delegate (to be confirmed live in step 03).
+ * The `space:` OAuth scopes a creator grants foryour.fans, space-separated:
+ *
+ * - their audience spaces (authority `self`): create them, set their
+ *   managedspace policy, and write records into them. Fans need no `space:`
+ *   scope: under managedspace, read access is decided by our `checkAccess`.
+ * - their key vault (`fans.foryour.keyVault`, a personal space): create it
+ *   and keep a sealed copy of each content key in it.
  */
 export function creatorSpacesScope(): string {
-  return new SpacePermission(
-    "self",
-    AUDIENCE_SPACE_TYPE,
-    "*",
-    undefined,
-    ["read", "create", "update", "delete"],
-    ["create", "update", "delete"],
-  ).toString();
+  return [
+    new SpacePermission("self", AUDIENCE_SPACE_TYPE, "*", undefined, ["read", "create", "update", "delete"], ["create", "update", "delete"]),
+    new SpacePermission("self", KEY_VAULT_SPACE_TYPE, "*", undefined, ["read", "create", "update", "delete"], ["create"]),
+  ]
+    .map((p) => p.toString())
+    .join(" ");
+}
+
+/** The creator's key vault URI: `at:space/<did>/fans.foryour.keyVault/self`. */
+export function keyVaultUri(creatorDid: string): string {
+  if (!isValidDid(creatorDid)) throw new TypeError(`Invalid DID: ${creatorDid}`);
+  return new SpaceRef(creatorDid as `did:${string}:${string}`, KEY_VAULT_SPACE_TYPE, "self").toString();
 }
 
 /** Thrown for any service-auth problem. `code` is the XRPC error name to return. */

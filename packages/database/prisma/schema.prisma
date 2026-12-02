@@ -152,6 +152,12 @@ model Creator {
   /// See CreatorBlock below; distinct from the generic, portable UserBlock.
   blockedUsers CreatorBlock[]
 
+  /// Creator key vault (docs/creator-key-recovery.md): the creator's
+  /// recovery public key (X25519, base64). Its private half is sealed under
+  /// the creator's passphrase in their vault; we never keep it.
+  keyVaultPublicKey String?
+  keyVaultSetUpAt   DateTime?
+
   @@map("creators")
 }
 
@@ -1038,6 +1044,11 @@ model ContentKey {
   updatedAt DateTime @updatedAt
 
   grants ContentKeyGrant[]
+
+  /// Creator key vault: the recovery public key the vault copy of this key
+  /// is sealed to. Null or different from `creator.keyVaultPublicKey`
+  /// means the vault still needs it.
+  vaultRecipient String?
 
   @@index([creatorId])
   @@map("content_keys")

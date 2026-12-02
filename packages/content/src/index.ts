@@ -47,6 +47,8 @@ export { SpacesMigrator } from "./spacesMigration.js";
 export { inventoryForRollout } from "./spacesInventory.js";
 export { SpaceLifecycle } from "./spaceLifecycle.js";
 export { SpaceMediaRestorer } from "./spaceMediaRestore.js";
+export { CreatorKeyVault, KeyVaultNotSetUpError, MIN_VAULT_PASSPHRASE_LENGTH, vaultRkey } from "./keyVault.js";
+export type { CreatorKeyVaultDeps, KeyVaultRestoreResult, KeyVaultStatus, KeyVaultSyncResult } from "./keyVault.js";
 export type { CreatorMediaRestoreReport, MediaRestoreOutcome, SpaceMediaRestoreDeps } from "./spaceMediaRestore.js";
 export type { OrphanSpace, SpaceLifecycleDeps, SpaceLifecycleOutcome, SpaceLifecycleResult } from "./spaceLifecycle.js";
 export type { RolloutInventory, RolloutInventoryOptions } from "./spacesInventory.js";

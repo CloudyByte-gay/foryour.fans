@@ -1,0 +1,12 @@
+{
+  "lexicon": 1,
+  "id": "fans.foryour.keyVault",
+  "defs": {
+    "main": {
+      "type": "space",
+      "key": "literal:self",
+      "description": "A creator's key vault: a personal space in the creator's own account holding a copy of every content key foryour.fans uses for their gated posts and media, so the creator can read their own content without foryour.fans. Each key is sealed to the creator's recovery key (X25519); the recovery key's private half is itself sealed under the creator's passphrase. The PDS host stores only sealed material. See docs/creator-key-recovery.md.",
+      "collections": ["fans.foryour.vaultRecoveryKey", "fans.foryour.vaultContentKey"]
+    }
+  }
+}

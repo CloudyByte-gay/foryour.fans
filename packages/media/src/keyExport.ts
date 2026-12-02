@@ -476,3 +476,36 @@ export async function openRecoveryKey(sealed: unknown, passphrase: string): Prom
     kek.fill(0);
   }
 }
+
+/**
+ * Opens a creator's key vault offline: `dump` is the vault's records as any
+ * atproto client reads them from the creator's own account,
+ * `{ recoveryKey: <fans.foryour.vaultRecoveryKey value>, contentKeys: [<fans.foryour.vaultContentKey value>…] }`.
+ * Needs only the creator's passphrase. Entries that don't open are counted,
+ * never fatal.
+ */
+export async function openKeyVaultDump(
+  dump: unknown,
+  passphrase: string,
+): Promise<{ keys: ExportedContentKey[]; unreadable: number }> {
+  const d = dump as { recoveryKey?: { sealedKey?: unknown }; contentKeys?: Array<{ sealed?: unknown }> } | null;
+  if (!d?.recoveryKey?.sealedKey || !Array.isArray(d.contentKeys)) {
+    throw new KeyExportError("not a key vault dump: expected { recoveryKey, contentKeys }");
+  }
+  const pair = await openRecoveryKey(d.recoveryKey.sealedKey, passphrase);
+  try {
+    const identity = recoveryKeyIdentity(pair);
+    const keys: ExportedContentKey[] = [];
+    let unreadable = 0;
+    for (const entry of d.contentKeys) {
+      try {
+        keys.push(...(await openKeyExport(entry.sealed, [identity])).keys);
+      } catch {
+        unreadable++;
+      }
+    }
+    return { keys, unreadable };
+  } finally {
+    pair.privateKey.fill(0);
+  }
+}

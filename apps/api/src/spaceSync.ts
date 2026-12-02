@@ -2,6 +2,7 @@ import "dotenv/config";
 import { safeFetchWrap } from "@atproto-labs/fetch-node";
 import {
   createLexAudienceSpaceAdmin,
+  createLexKeyVaultStore,
   createLexSpaceRepoPuller,
   createOAuthClient,
   creatorSpacesScope,
@@ -9,7 +10,8 @@ import {
   OAUTH_REFRESH_LOCK_PREFIX,
 } from "@foryour-fans/atproto";
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
-import { AudienceSpaceSyncer, SpaceLifecycle } from "@foryour-fans/content";
+import { AudienceSpaceSyncer, CreatorKeyVault, SpaceLifecycle } from "@foryour-fans/content";
+import { unwrapContentKey, wrapContentKey } from "@foryour-fans/media";
 import { getPrismaClient } from "@foryour-fans/database";
 import { createRedisRequestLock, getRedisClient } from "@foryour-fans/shared";
 import pino from "pino";
@@ -27,6 +29,9 @@ import { loadEnv } from "./config/env.js";
  * authority deleted, confirmed after ATPROTO_SPACES_DELETE_CONFIRM_SECONDS,
  * has our copy dropped; SpaceNotFound and policy drift are only flagged
  * (`pnpm spaces:lifecycle` reports and repairs them).
+ *
+ * Then, for creators who set up a key vault, it seals any content key the
+ * vault lacks and drops copies of keys we no longer hold.
  *
  * Does nothing unless ATPROTO_SPACES_CONTENT_ENABLED, which production
  * refuses. Syncs only the cohort (ATPROTO_SPACES_CREATOR_DIDS) on supported
@@ -76,6 +81,13 @@ const lifecycle = new SpaceLifecycle(prisma, {
   log: (level, message, context) => log[level](context, message),
 });
 
+const keyVault = new CreatorKeyVault(prisma, {
+  store: createLexKeyVaultStore((did) => oauthClient.restore(did)),
+  unwrapKey: (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!),
+  wrapKey: (key) => wrapContentKey(key, env.CONTENT_KEY_WRAP_SECRET!),
+  log: (level, message, context) => log[level](context, message),
+});
+
 /** The cohort creators whose PDS host we have probed. */
 async function eligibleCreatorDids(): Promise<string[]> {
   if (env.ATPROTO_SPACES_CREATOR_DIDS.length === 0) return [];
@@ -97,6 +109,22 @@ async function pass(): Promise<void> {
     log.warn({ issues: issues.map((c) => ({ outcome: c.outcome, error: c.error })) }, "space lifecycle issues");
   }
   const results = await syncer.syncAll({ creatorDids, full });
+  const vaultCreators = await prisma.creator.findMany({
+    where: { did: { in: creatorDids }, keyVaultPublicKey: { not: null } },
+    select: { id: true },
+  });
+  let vaultWritten = 0;
+  let vaultFailed = 0;
+  for (const c of vaultCreators) {
+    try {
+      const r = await keyVault.sync(c.id, { prune: true });
+      vaultWritten += r.written;
+      vaultFailed += r.failed;
+    } catch (error) {
+      vaultFailed++;
+      log.warn({ err: error }, "key vault sync failed for a creator");
+    }
+  }
   const failed = results.filter((r) => !r.ok);
   log.info(
     {
@@ -105,6 +133,8 @@ async function pass(): Promise<void> {
       applied: results.reduce((n, r) => n + r.applied, 0),
       pending: results.reduce((n, r) => n + r.pending, 0),
       skipped: results.reduce((n, r) => n + r.skipped, 0),
+      vaultWritten,
+      vaultFailed,
       full,
     },
     "space sync pass finished",

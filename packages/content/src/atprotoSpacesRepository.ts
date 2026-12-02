@@ -15,7 +15,7 @@ import {
 import { ensureAudienceSpace } from "./audienceSpaces.js";
 import { spaceBodyCacheOf, toSpaceBodyCacheJson } from "./spaceBodies.js";
 import { PostMediaError } from "./media.js";
-import type { CreatePostInput } from "./types.js";
+import type { CreatePostInput, PostRecord, UpdatePostInput } from "./types.js";
 
 export interface AtprotoSpacesContentRepositoryDeps extends CreatorOwnedContentRepositoryDeps {
   spaceStore: AudienceSpaceStore;
@@ -30,6 +30,12 @@ export interface AtprotoSpacesContentRepositoryDeps extends CreatorOwnedContentR
   isSpacesCreator: (creator: { id: string; did: string; pdsUrl: string | null }) => boolean | Promise<boolean>;
   /** Reads an asset's plaintext bytes from app object storage (S3ObjectStorage.getObjectBytes). */
   readMediaBytes: (storageKey: string) => Promise<Uint8Array>;
+  /**
+   * Called after a gated post's keys change (publish or edit), e.g. to copy
+   * the new keys into the creator's key vault (CreatorKeyVault.sync). Its
+   * failure never fails the write; the sync worker catches up.
+   */
+  onContentKeysChanged?: (creatorId: string) => Promise<unknown>;
 }
 
 /**
@@ -88,6 +94,7 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
   private readonly managingApp: string;
   private readonly isSpacesCreator: AtprotoSpacesContentRepositoryDeps["isSpacesCreator"];
   private readonly readMediaBytes: AtprotoSpacesContentRepositoryDeps["readMediaBytes"];
+  private readonly onContentKeysChanged: AtprotoSpacesContentRepositoryDeps["onContentKeysChanged"];
 
   constructor(prisma: PrismaClient, deps: AtprotoSpacesContentRepositoryDeps) {
     // `config.gatedContentEnabled` is the public-repo PoC switch. This class
@@ -101,8 +108,30 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
     this.managingApp = deps.managingApp;
     this.isSpacesCreator = deps.isSpacesCreator;
     this.readMediaBytes = deps.readMediaBytes;
+    this.onContentKeysChanged = deps.onContentKeysChanged;
     if (!deps.crypto.encryptBytes) {
       throw new Error("AtprotoSpacesContentRepository requires ContentCrypto.encryptBytes for media");
+    }
+  }
+
+  override async createPost(input: CreatePostInput): Promise<PostRecord> {
+    const post = await super.createPost(input);
+    if (post.visibility !== "PUBLIC") await this.keysChanged(input.creatorId);
+    return post;
+  }
+
+  override async updatePost(postId: string, creatorId: string, patch: UpdatePostInput): Promise<PostRecord> {
+    const post = await super.updatePost(postId, creatorId, patch);
+    if (post.visibility !== "PUBLIC") await this.keysChanged(creatorId);
+    return post;
+  }
+
+  private async keysChanged(creatorId: string): Promise<void> {
+    if (!this.onContentKeysChanged) return;
+    try {
+      await this.onContentKeysChanged(creatorId);
+    } catch (error) {
+      console.error("[spaces] key vault update failed; the sync worker will retry", error instanceof Error ? error.message : error);
     }
   }
 
