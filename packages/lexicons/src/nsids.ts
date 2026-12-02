@@ -38,6 +38,7 @@ export const NSID = {
   serviceConfig: `${LEXICON_NAMESPACE}.serviceConfig`,
   embedImages: `${LEXICON_NAMESPACE}.embed.images`,
   like: `${LEXICON_NAMESPACE}.like`,
+  audience: `${LEXICON_NAMESPACE}.audience`,
 } as const;
 
 /**

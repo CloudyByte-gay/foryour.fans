@@ -145,6 +145,17 @@ const envSchema = z
     ATPROTO_SPACES_ALLOWED_CLIENT_IDS: csvList(),
     ATPROTO_SPACES_SUPPORTED_HOSTS: csvList(),
     ATPROTO_SPACES_CREATOR_DIDS: csvList(),
+    /**
+     * Spaces step 03: store cohort creators' gated posts in their
+     * `fans.foryour.audience` space (AtprotoSpacesContentRepository) instead
+     * of their public repo. Unlike the access endpoint above, this DOES build
+     * on the gated-content path: bodies stay encrypted and keys still go
+     * through the key grant. Requires ATPROTO_SPACES_ENABLED and
+     * CREATOR_OWNED_GATED_CONTENT_ENABLED, so production refuses it twice.
+     * Only creators in ATPROTO_SPACES_CREATOR_DIDS whose PDS host is in
+     * ATPROTO_SPACES_SUPPORTED_HOSTS are routed to a space.
+     */
+    ATPROTO_SPACES_CONTENT_ENABLED: booleanEnvFlag(false),
 
     /**
      * Phase 15 (Production Hardening) — closes a gap `prompts/security-hardening.md`
@@ -212,6 +223,14 @@ const envSchema = z
   .refine((env) => !env.ATPROTO_SPACES_ENABLED || Boolean(env.ATPROTO_SPACES_MANAGING_APP), {
     message: "ATPROTO_SPACES_MANAGING_APP is required when ATPROTO_SPACES_ENABLED=true",
     path: ["ATPROTO_SPACES_MANAGING_APP"],
+  })
+  .refine((env) => !env.ATPROTO_SPACES_CONTENT_ENABLED || env.ATPROTO_SPACES_ENABLED, {
+    message: "ATPROTO_SPACES_CONTENT_ENABLED requires ATPROTO_SPACES_ENABLED",
+    path: ["ATPROTO_SPACES_CONTENT_ENABLED"],
+  })
+  .refine((env) => !env.ATPROTO_SPACES_CONTENT_ENABLED || env.CREATOR_OWNED_GATED_CONTENT_ENABLED, {
+    message: "ATPROTO_SPACES_CONTENT_ENABLED requires CREATOR_OWNED_GATED_CONTENT_ENABLED (gated bodies stay encrypted in a space)",
+    path: ["ATPROTO_SPACES_CONTENT_ENABLED"],
   })
   // Spaces step 02 stops with the integration disabled; production enabling
   // is step 06 and needs explicit authorization (docs/spaces-production-readiness.md

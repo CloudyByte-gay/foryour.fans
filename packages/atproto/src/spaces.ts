@@ -205,3 +205,15 @@ export function isSupportedSpacesHost(pdsUrl: string | null | undefined, support
   const host = url.hostname.toLowerCase();
   return supportedHosts.some((supported) => supported.trim().toLowerCase() === host);
 }
+
+/**
+ * The URI of a record in an author's repo inside a space
+ * (`at:space/<authority>/<type>/<skey>/<author>/<collection>/<rkey>`), as the
+ * PDS reports it from `com.atproto.space.putRecord`. Known before the write,
+ * so a gated post's `encryptedBody.keyRef` can be its own URI.
+ */
+export function spaceRecordUri(spaceUri: string, authorDid: string, collection: string, rkey: string): string {
+  return SpaceRef.parse(spaceUri)
+    .recordUri(authorDid as `did:${string}:${string}`, collection as `${string}.${string}.${string}`, rkey)
+    .toString();
+}

@@ -29,9 +29,23 @@ import {
 } from "@atproto/lex-space";
 import { createDidResolver } from "@atproto-labs/did-resolver";
 import * as plc from "@did-plc/lib";
-import { AUDIENCE_SPACE_TYPE, createSigningKeyResolver, parseSpaceRef } from "@foryour-fans/atproto";
-import { LikeService, PrivateContentRepository } from "@foryour-fans/content";
-import { FakeObjectStorage, fixedResultMediaProcessor } from "@foryour-fans/media";
+import {
+  AUDIENCE_SPACE_TYPE,
+  createLexAudienceSpaceStore,
+  createSigningKeyResolver,
+  parseSpaceRef,
+} from "@foryour-fans/atproto";
+import { AtprotoSpacesContentRepository, LikeService, PrivateContentRepository } from "@foryour-fans/content";
+import { atLexicons } from "@foryour-fans/lexicons";
+import {
+  decryptText,
+  encryptText,
+  FakeObjectStorage,
+  fixedResultMediaProcessor,
+  generateContentKey,
+  unwrapContentKey,
+  wrapContentKey,
+} from "@foryour-fans/media";
 import { PassthroughContentClassifier } from "@foryour-fans/moderation";
 import { FakePaymentProvider, FakePayoutProvider } from "@foryour-fans/subscriptions";
 import type { FastifyInstance } from "fastify";
@@ -44,7 +58,8 @@ import { testEnv } from "../testEnv.js";
 import { LIVE_HOST as HOST } from "./globalSetup.js";
 const SERVICE_ID = "foryour_fans_spaces";
 
-// A stand-in record type for the space; the real Lexicon is step 03.
+// A stand-in record type for the step 02 checks. The step 03 block below
+// uses the real fans.foryour.audience Lexicon.
 const spacePost = l.record("tid", "fans.foryour.spacePost", l.object({ ciphertext: l.string() }));
 const audience = l.space("tid", AUDIENCE_SPACE_TYPE, [spacePost]);
 
@@ -293,5 +308,85 @@ describe("Spaces live: real PDS 0.6.1 ↔ our checkAccess", () => {
   it("keeps space records off public repo endpoints", async () => {
     const res = await fetch(`${net.pds.url}/xrpc/com.atproto.repo.listRecords?repo=${creatorDid}&collection=fans.foryour.spacePost`);
     expect(await res.json()).toEqual({ records: [] });
+  });
+});
+
+describe("Spaces live: AtprotoSpacesContentRepository through the real space store", () => {
+  const WRAP_SECRET = "live-wrap-secret";
+  let repo: AtprotoSpacesContentRepository;
+  let creatorId: string;
+  let postId: string;
+
+  async function fanRead(session: PasswordSession) {
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId, status: "ACTIVE", audience: "SUBSCRIBERS" } });
+    const r = SpaceReader.openSpace(atLexicons.fans.foryour.audience, SpaceRef.parse(space.spaceUri), {
+      didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }),
+      delegationTokenProvider: delegationTokenProviderFor(session),
+      clientAttestationProvider: clientAttestationProviderFor(clientId, attestationSigner),
+    });
+    const records: Array<{ uri: string; record: Record<string, unknown> }> = [];
+    for await (const record of r.allRecords()) {
+      records.push(record as unknown as { uri: string; record: Record<string, unknown> });
+    }
+    return records;
+  }
+
+  beforeAll(async () => {
+    creatorId = (await prisma.creator.findUniqueOrThrow({ where: { did: creatorDid } })).id;
+    // Fresh state: the step 02 block canceled the fan and seeded a
+    // stand-in-schema space. Reactivate; retire that space so the repository
+    // creates a real one through the store.
+    await prisma.subscription.updateMany({ where: { tierId }, data: { status: "ACTIVE" } });
+    await prisma.audienceSpace.updateMany({ where: { creatorId }, data: { status: "RETIRED" } });
+
+    const publicPds = fakePublishAtRecord();
+    repo = new AtprotoSpacesContentRepository(prisma, {
+      publishAtRecord: publicPds.publish,
+      deleteAtRecord: fakeDeleteAtRecord().del,
+      readAtRecord: fakeReadAtRecord,
+      listAtRecords: async () => ({ records: [] }),
+      crypto: { generateContentKey, encryptText, wrapKey: (key) => wrapContentKey(key, WRAP_SECRET) },
+      config: { sourceApp: "foryour.fans", gatedContentEnabled: true },
+      spaceStore: createLexAudienceSpaceStore(async (did) => {
+        if (did !== creatorDid) throw new Error(`no session for ${did}`);
+        return creatorSession;
+      }),
+      managingApp,
+      isSpacesCreator: () => true,
+    });
+  });
+
+  it("creates the audience space on the PDS and writes the encrypted post into it", async () => {
+    const post = await repo.createPost({ creatorId, visibility: "SUBSCRIBERS", text: "live secret body" });
+    postId = post.id;
+    const row = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId, status: "ACTIVE" } });
+    expect(row.accessPolicyUri).toBe(space.spaceUri);
+    expect(row.sourceUri).toMatch(/^at:space\//);
+  });
+
+  it("lets an active subscriber read it and decrypt it with the granted key", async () => {
+    const records = await fanRead(fanSession);
+    expect(records).toHaveLength(1);
+    const row = await prisma.post.findUniqueOrThrow({ where: { id: postId } });
+    const body = records[0]!.record.encryptedBody as { keyRef: string; iv: string; ciphertext: string; algorithm: "AES-256-GCM" };
+    expect(body.keyRef).toBe(row.sourceUri);
+    expect(records[0]!.record.text).toBe("");
+    const key = await prisma.contentKey.findUniqueOrThrow({ where: { subjectUri: body.keyRef } });
+    expect(decryptText(body, unwrapContentKey(key.wrappedKey, WRAP_SECRET))).toBe("live secret body");
+  });
+
+  it("denies a non-subscriber", async () => {
+    await expect(fanRead(otherFanSession)).rejects.toMatchObject({ error: "SpaceNotFound" });
+  });
+
+  it("keeps the post off the creator's public repo", async () => {
+    const res = await fetch(`${net.pds.url}/xrpc/com.atproto.repo.listRecords?repo=${creatorDid}&collection=fans.foryour.post`);
+    expect(await res.json()).toEqual({ records: [] });
+  });
+
+  it("deleting the post removes it from the space", async () => {
+    await repo.deletePost(postId, creatorId);
+    expect(await fanRead(fanSession)).toHaveLength(0);
   });
 });

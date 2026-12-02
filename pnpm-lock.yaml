@@ -286,6 +286,12 @@ importers:
       '@atproto/jwk-jose':
         specifier: ^0.2.4
         version: 0.2.4
+      '@atproto/lex':
+        specifier: 0.8.0
+        version: 0.8.0
+      '@atproto/lex-space':
+        specifier: 0.1.0
+        version: 0.1.0
       '@atproto/oauth-client':
         specifier: ^0.8.4
         version: 0.8.4

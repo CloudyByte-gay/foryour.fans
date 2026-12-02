@@ -105,9 +105,10 @@ describe("com.atproto.repo.* JSON reads (lenient clients)", () => {
       xrpcUrl("com.atproto.repo.listRecords", { repo: AUTHORITY_DID, collection: COLLECTION }),
     );
     const body = await res.json();
-    expect(body.records).toHaveLength(8);
+    expect(body.records).toHaveLength(9);
     expect(body.records.map((r: { value: { id: string } }) => r.value.id)).toContain(NESTED);
     expect(body.records.map((r: { value: { id: string } }) => r.value.id)).toContain("fans.foryour.like");
+    expect(body.records.map((r: { value: { id: string } }) => r.value.id)).toContain("fans.foryour.audience");
   });
 
   it("describeRepo lists only the lexicon-schema collection", async () => {

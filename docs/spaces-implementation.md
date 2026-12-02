@@ -1,7 +1,8 @@
-# Spaces implementation (step 02: protocol boundary and access)
+# Spaces implementation (steps 02–03)
 
 Written **2026-12-01**. Status: **built, disabled by default, refused in production.**
-No content is stored in spaces yet and nothing was migrated. Read with
+Step 03 can store new gated text posts in a space behind a second flag; no
+existing content was migrated. Read with
 [the readiness review](./spaces-production-readiness.md) and
 [the design](./atproto-spaces.md).
 
@@ -16,8 +17,12 @@ build step 02 anyway, on these conditions:
 - it is refused under `NODE_ENV=production`;
 - no content moves.
 
-The waiver covers step 02 only. Steps 03–05 still need their own decision, and
-production still needs every gate in the readiness review.
+The waiver covered step 02. On the same day the owner extended it to step 03
+under the same three conditions (still off, still refused in production, no
+migration), in this order: Lexicon toolchain, then schema plus encrypted
+text-post storage, then media, then the sync worker. Steps 04–05 still need
+their own decision, and production still needs every gate in the readiness
+review.
 
 ## What exists
 
@@ -31,8 +36,7 @@ production still needs every gate in the readiness review.
 | Config | `apps/api/src/config/env.ts`, `.env.example`, k8s/compose | Flag, managing app, client allowlist, supported hosts, cohort |
 | OAuth | `packages/atproto/src/oauthClient.ts` | `additionalScopes` declares the creator scope; logins request `BASE_OAUTH_SCOPE` explicitly |
 
-`AtprotoSpacesContentRepository` is still an unwired stub. Storing and syncing
-content is step 03.
+Step 03 additions are in [Step 03: gated text posts in spaces](#step-03-gated-text-posts-in-spaces).
 
 ## Pinned versions
 
@@ -45,9 +49,11 @@ content is step 03.
 | `@atproto/xrpc-server` | `0.13.20` | `verifyJwt` |
 | `@atproto/crypto` | `0.5.9` | Test keypairs only |
 
-`@atproto/lex-space@0.1.0` was reviewed, not installed. Step 03 needs it for
-`SpaceClient`/`SpaceReader`. It requires `@atproto/lex` 0.8 and
-`lex-client` 0.7, a large jump from this repo's `@atproto/api` 0.20.
+Step 03 added `@atproto/lex@0.8.0` and `@atproto/lex-space@0.1.0` to
+`packages/atproto`, and moved `packages/lexicons` to `@atproto/lex` 0.8 (PR
+#42), because 0.3.8 cannot build a `"type":"space"` Lexicon. `@atproto/api`
+0.20 stays for everything else. No OAuth client upgrade was needed:
+`OAuthSession` already satisfies lex's `AccountAgent` (did + fetchHandler).
 
 These packages were published on 2026-11-30, inside pnpm's minimum-release-age
 window. pnpm added each exact version to `minimumReleaseAgeExclude` in
@@ -179,6 +185,54 @@ it) are apps/api devDependencies only. `better-sqlite3` is allowed to build in
 Docker build stage installs them, and `pnpm prune --prod` removes them from
 the final image.
 
+## Step 03: gated text posts in spaces
+
+| Piece | Where | What it does |
+|---|---|---|
+| Space type | `packages/lexicons/lexicons/fans/foryour/audience.json`, `NSID.audience` | `fans.foryour.audience`, key `tid`, collections `fans.foryour.post` and `fans.foryour.media`. Additive; existing schema CIDs unchanged. Authority artifact regenerated with the **dev** key, as before (production key rotation is the existing DNS-cutover step). Same `foryour.fans` authority, so no new DNS record. |
+| Space store | `packages/atproto/src/spaceStore.ts` | `AudienceSpaceStore` and `createLexAudienceSpaceStore(getAgent)`: create a managedspace space with a caller-minted TID skey (idempotent on `SpaceAlreadyExists`), put and delete records in the creator's own repo in it |
+| Record URIs | `spaceRecordUri()` in `spaces.ts` | `at:space/<authority>/<type>/<skey>/<author>/<collection>/<rkey>`, known before the write |
+| Repository | `packages/content/src/atprotoSpacesRepository.ts` | Extends `CreatorOwnedContentRepository`; overrides only the gated publish and retract hooks |
+| Flag | `ATPROTO_SPACES_CONTENT_ENABLED` | Requires `ATPROTO_SPACES_ENABLED` and `CREATOR_OWNED_GATED_CONTENT_ENABLED`; both are refused in production |
+
+How a gated post is stored, for a creator in `ATPROTO_SPACES_CREATOR_DIDS`
+whose PDS host is in `ATPROTO_SPACES_SUPPORTED_HOSTS`:
+
+1. Find the ACTIVE `AudienceSpace` for the audience (subscribers, or the
+   post's minimum tier). If none, mint a TID, create the space on the
+   creator's PDS with `managedspace.policy { managingApp }`, then insert the
+   row. PDS first: a failure in between leaves only an empty, unmapped space.
+2. Encrypt the body exactly as the creator-owned path does (AES-256-GCM,
+   per-post key, wrapped into `ContentKey`). The PDS host can read space
+   records, so plaintext never goes there; the space is a second gate, not
+   a replacement for the key grant.
+3. `putRecord` a `fans.foryour.post` into the space with `text: ""` and
+   `encryptedBody.keyRef` = the record's own space URI (= `ContentKey.subjectUri`).
+4. No `fans.foryour.accessPolicy` is written to the public repo: it would
+   reveal that a gated post exists. `Post.accessPolicyUri` and
+   `ContentKey.accessPolicyUri` hold the space URI, so the key-grant response
+   tells a fan's client which space to open.
+
+Creators outside the cohort keep the existing public-repo gated path. Edits
+retract the old space record and write a new one with a fresh key; moving to
+PUBLIC retracts it from the space; deleting retracts it.
+
+Evidence: `packages/content/src/atprotoSpacesRepository.test.ts` (9 tests,
+in-memory store) and five new live checks in `test:spaces-live` (12/12 pass
+against PDS 0.6.1): the repository creates the space through the real store,
+an active subscriber reads the record through our `checkAccess` and decrypts
+it with the stored key, a non-subscriber is denied, nothing appears in the
+creator's public repo, and delete removes it from the space.
+
+### Not done in step 03 yet
+
+- Media in spaces (next), then the sync worker that indexes space records.
+- `rebuildFromPds` reads only the public repo, so it does not rebuild space posts.
+- The creator `space:` scope is only declared; a real creator session will get
+  403 from the PDS until the re-consent flow (step 05) grants it. The live
+  test uses a password session, which has full access.
+- No retry or cleanup for an orphaned empty space after a failed row insert.
+
 ## Not done in step 02 (blockers for step 03 and production)
 
 - **Live checks still missing:**
@@ -186,15 +240,10 @@ the final image.
   - a fan's OAuth-session delegation;
   - a second independent PDS instance and a third-party beta host;
   - expiry and push revocation timing.
-- **No space creation on the creator's PDS.** `SpaceClient.createSpace` with
-  `managedspace.policy` is not implemented, and there is no lifecycle handling
-  (`SpaceDeleted`, policy drift).
-  - `registerAudienceSpace` writes only our side of the mapping.
-- The `fans.foryour.audience` space-type Lexicon is not written, and the
-  type's record collections are not declared. Both are needed before it can
-  be added to the NSID map and republished by the Lexicon authority.
-- **Unused flags.** The supported-host check and the cohort's role in
-  provisioning have nothing to gate yet. Only the cohort gates `checkAccess`.
+- ~~No space creation~~ Step 03 creates spaces on first gated post. Still no
+  lifecycle handling (`SpaceDeleted`, policy drift).
+- ~~No space-type Lexicon~~ Added in step 03.
+- ~~Unused flags~~ Step 03 uses the cohort and supported hosts to route storage.
 - **No push revocation.** `notifyCredentialsRevoked` is not sent, so revocation
   relies on the ≤10 min credential lifetime.
 - **SSRF.** DID resolution uses `@atproto/identity` defaults and only for

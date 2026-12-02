@@ -157,12 +157,12 @@ export class CreatorOwnedContentRepository implements ContentRepository {
   private readonly deleteAtRecord: DeleteAtRecord;
   private readonly readAtRecord: ReadAtRecord;
   private readonly listAtRecords: ListAtRecords;
-  private readonly crypto: ContentCrypto | null;
+  protected readonly crypto: ContentCrypto | null;
   private readonly resolveHandleToDid?: ResolveHandleToDid;
-  private readonly config: CreatorOwnedContentRepositoryConfig;
+  protected readonly config: CreatorOwnedContentRepositoryConfig;
 
   constructor(
-    private readonly prisma: PrismaClient,
+    protected readonly prisma: PrismaClient,
     deps: CreatorOwnedContentRepositoryDeps,
   ) {
     this.publishAtRecord = deps.publishAtRecord;
@@ -380,7 +380,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
     }
   }
 
-  private async publishGatedPost(
+  protected async publishGatedPost(
     did: string,
     input: CreatePostInput,
     createdAt: Date,
@@ -630,7 +630,7 @@ export class CreatorOwnedContentRepository implements ContentRepository {
     return finish(updated);
   }
 
-  private async retractPdsRecords(did: string, post: Post): Promise<void> {
+  protected async retractPdsRecords(did: string, post: Post): Promise<void> {
     const deletes: Array<{ collection: string; rkey: string }> = [];
     if (post.sourceUri || post.atRkey) {
       const rkey = post.sourceUri ? rkeyOf(post.sourceUri) : post.atRkey!;
