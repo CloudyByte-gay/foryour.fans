@@ -1,0 +1,185 @@
+import "dotenv/config";
+import { safeFetchWrap } from "@atproto-labs/fetch-node";
+import {
+  createLexAudienceSpaceStore,
+  createLexSpaceBlobReader,
+  createLexSpaceRepoPuller,
+  createOAuthClient,
+  creatorSpacesScope,
+  isSupportedSpacesHost,
+  OAUTH_REFRESH_LOCK_PREFIX,
+} from "@foryour-fans/atproto";
+import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
+import { SpacesMigrator, type CreatorMigrationReport } from "@foryour-fans/content";
+import { getPrismaClient } from "@foryour-fans/database";
+import {
+  decryptBytes,
+  decryptText,
+  encryptBytes,
+  encryptText,
+  generateContentKey,
+  S3ObjectStorage,
+  unwrapContentKey,
+  wrapContentKey,
+} from "@foryour-fans/media";
+import { createRedisRequestLock, getRedisClient } from "@foryour-fans/shared";
+import pino from "pino";
+import { loadEnv } from "../config/env.js";
+
+/**
+ * Spaces step 04b: copy existing gated content into audience spaces
+ * (docs/spaces-migration-rehearsal.md). Changes nothing fans see; cutover
+ * is a separate step.
+ *
+ *   node dist/scripts/migrateToSpaces.js --creators did:plc:a,did:plc:b
+ *       Dry run (the default): inventory and plan, no writes anywhere.
+ *   ... --execute               provision, copy, remove stale copies, verify
+ *   ... --execute --job <id>    record this run under an existing job id
+ *   ... --retry-failed          also retry items that hit the attempt limit
+ *
+ * Creators must be named explicitly and be in the Spaces cohort
+ * (ATPROTO_SPACES_CREATOR_DIDS) on a supported host. Refused unless
+ * ATPROTO_SPACES_CONTENT_ENABLED, which production refuses. Prints a
+ * sanitized JSON report: counts and IDs only, never bodies, hashes or
+ * subscriber identities. Never deletes source data.
+ */
+
+const env = loadEnv();
+const log = pino({ level: env.NODE_ENV === "test" ? "silent" : env.LOG_LEVEL }, pino.destination(2));
+
+interface Args {
+  creators: string[];
+  execute: boolean;
+  jobId?: string;
+  retryFailed: boolean;
+}
+
+function parseArgs(argv: string[]): Args {
+  const args: Args = { creators: [], execute: false, retryFailed: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--execute") args.execute = true;
+    else if (a === "--retry-failed") args.retryFailed = true;
+    else if (a === "--creators") args.creators = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--job") args.jobId = argv[++i];
+    else throw new Error(`Unknown argument: ${a}`);
+  }
+  if (args.creators.length === 0) throw new Error("Name the creators to migrate: --creators did:plc:...,did:plc:...");
+  const outside = args.creators.filter((d) => !env.ATPROTO_SPACES_CREATOR_DIDS.includes(d));
+  if (outside.length > 0) throw new Error(`Not in ATPROTO_SPACES_CREATOR_DIDS: ${outside.join(", ")}`);
+  return args;
+}
+
+if (!env.ATPROTO_SPACES_CONTENT_ENABLED) {
+  log.error("ATPROTO_SPACES_CONTENT_ENABLED is off; refusing to migrate content into spaces");
+  process.exit(1);
+}
+let args: Args;
+try {
+  args = parseArgs(process.argv.slice(2));
+} catch (error) {
+  log.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
+
+const prisma = getPrismaClient();
+const redis = getRedisClient(env.REDIS_URL);
+const oauthClient = await createOAuthClient({
+  config: {
+    publicUrl: env.PUBLIC_URL,
+    mode: env.ATPROTO_OAUTH_MODE,
+    privateKeyPem: env.ATPROTO_OAUTH_PRIVATE_KEY,
+    additionalScopes: [creatorSpacesScope()],
+  },
+  stateStore: createRedisStateStore(redis),
+  sessionStore: createPrismaSessionStore(prisma),
+  requestLock: createRedisRequestLock(redis, { keyPrefix: OAUTH_REFRESH_LOCK_PREFIX }),
+});
+const objectStorage = new S3ObjectStorage({
+  endpoint: env.S3_ENDPOINT,
+  region: env.S3_REGION,
+  accessKeyId: env.S3_ACCESS_KEY_ID,
+  secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+  bucket: env.S3_BUCKET,
+  forcePathStyle: env.S3_FORCE_PATH_STYLE,
+});
+const wrapSecret = env.CONTENT_KEY_WRAP_SECRET!;
+const readerOptions = {
+  getAgent: (did: string) => oauthClient.restore(did),
+  fetch: safeFetchWrap({ responseMaxSize: 32 * 1024 * 1024, allowImplicitRedirect: true }) as typeof globalThis.fetch,
+};
+
+const migrator = new SpacesMigrator(prisma, {
+  spaceStore: createLexAudienceSpaceStore((did) => oauthClient.restore(did)),
+  puller: createLexSpaceRepoPuller(readerOptions),
+  blobReader: createLexSpaceBlobReader(readerOptions),
+  crypto: {
+    generateContentKey,
+    encryptText: (text, key) => encryptText(text, key),
+    encryptBytes,
+    wrapKey: (key) => wrapContentKey(key, wrapSecret),
+    unwrapKey: (wrapped) => unwrapContentKey(wrapped, wrapSecret),
+    decryptText: (payload, key) => decryptText(payload as Parameters<typeof decryptText>[0], key),
+    decryptBytes: (payload, key) => decryptBytes(payload as Parameters<typeof decryptBytes>[0], key),
+  },
+  managingApp: env.ATPROTO_SPACES_MANAGING_APP!,
+  sourceApp: "foryour.fans",
+  readMediaBytes: (key) => objectStorage.getObjectBytes({ key }),
+  isEligible: ({ did, pdsUrl }) =>
+    env.ATPROTO_SPACES_CREATOR_DIDS.includes(did) &&
+    pdsUrl !== null &&
+    isSupportedSpacesHost(pdsUrl, env.ATPROTO_SPACES_SUPPORTED_HOSTS),
+  checkSession: async (did) => {
+    await oauthClient.restore(did);
+  },
+  log: (level, message, context) => log[level](context, message),
+});
+
+async function main(): Promise<number> {
+  if (!args.execute) {
+    const reports = await migrator.plan(args.creators);
+    print({ mode: "dry-run", reports });
+    return 0;
+  }
+  const options = { creators: args.creators, retryFailed: args.retryFailed };
+  const job = args.jobId
+    ? await prisma.spacesMigrationJob.update({
+        where: { id: args.jobId },
+        data: { status: "RUNNING", finishedAt: null, error: null },
+      })
+    : await prisma.spacesMigrationJob.create({
+        data: { creatorDids: args.creators, options, status: "RUNNING" },
+      });
+  log.info({ jobId: job.id, creators: args.creators.length }, "space migration run started");
+  try {
+    const reports = await migrator.run({ creatorDids: args.creators, jobId: job.id, retryFailed: args.retryFailed });
+    const failed = reports.some((r) => r.error);
+    await prisma.spacesMigrationJob.update({
+      where: { id: job.id },
+      data: { status: failed ? "FAILED" : "FINISHED", summary: reports as object[], finishedAt: new Date() },
+    });
+    print({ mode: "execute", jobId: job.id, reports });
+    return failed ? 2 : 0;
+  } catch (error) {
+    await prisma.spacesMigrationJob.update({
+      where: { id: job.id },
+      data: { status: "FAILED", error: error instanceof Error ? error.message : String(error), finishedAt: new Date() },
+    });
+    throw error;
+  }
+}
+
+function print(output: { mode: string; jobId?: string; reports: CreatorMigrationReport[] }): void {
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+}
+
+let code = 1;
+try {
+  code = await main();
+} catch (error) {
+  log.error({ err: error }, "space migration failed");
+} finally {
+  await prisma.$disconnect();
+  redis.disconnect();
+}
+process.exit(code);

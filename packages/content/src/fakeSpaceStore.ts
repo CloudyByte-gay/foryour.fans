@@ -1,5 +1,13 @@
-import { randomUUID } from "node:crypto";
-import { audienceSpaceUri, spaceRecordUri, type AudienceSpaceStore } from "@foryour-fans/atproto";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  audienceSpaceUri,
+  spaceRecordUri,
+  type AudienceSpaceStore,
+  type SpaceBlobReader,
+  type SpaceRepoHead,
+  type SpaceRepoPull,
+  type SpaceRepoPuller,
+} from "@foryour-fans/atproto";
 
 /**
  * In-memory AudienceSpaceStore for tests (not exported from the package):
@@ -16,8 +24,15 @@ export class FakeSpaceStore implements AudienceSpaceStore {
   failPut = false;
   /** Fail puts to just this collection. */
   failPutCollection: string | null = null;
+  /** Thrown by every write while set (e.g. a rate-limit error). */
+  failWith: Error | null = null;
+  /** Runs before each put is stored (to race a write against the source). */
+  beforePut: ((collection: string, rkey: string) => Promise<void>) | null = null;
+  putCalls = 0;
+  deleteCalls = 0;
 
   uploadBlob = async (_did: string, bytes: Uint8Array, mimeType: string) => {
+    if (this.failWith) throw this.failWith;
     this.uploadCalls++;
     const cid = `bafkblob${this.uploadCalls}${randomUUID().slice(0, 6)}`;
     this.blobs.set(cid, bytes);
@@ -36,17 +51,86 @@ export class FakeSpaceStore implements AudienceSpaceStore {
     spaceUri: string,
     { collection, rkey, record }: { collection: string; rkey: string; record: Record<string, unknown> },
   ) => {
+    if (this.failWith) throw this.failWith;
     if (this.failPut || this.failPutCollection === collection) throw new Error("PDS down");
+    await this.beforePut?.(collection, rkey);
+    this.putCalls++;
     if (!this.spaces.has(spaceUri)) throw new Error(`no such space ${spaceUri}`);
     const uri = spaceRecordUri(spaceUri, did, collection, rkey);
     this.records.set(uri, record);
-    this.cids.set(uri, `bafy${rkey}`);
-    return { uri, cid: `bafy${rkey}` };
+    // Content-addressed, like a real CID: a rewrite with new content changes it.
+    const cid = `bafy${createHash("sha256").update(JSON.stringify(record)).digest("hex").slice(0, 24)}`;
+    this.cids.set(uri, cid);
+    return { uri, cid };
   };
 
   deleteSpaceRecord = async (did: string, spaceUri: string, { collection, rkey }: { collection: string; rkey: string }) => {
+    if (this.failWith) throw this.failWith;
+    this.deleteCalls++;
     const uri = spaceRecordUri(spaceUri, did, collection, rkey);
     this.records.delete(uri);
     this.cids.delete(uri);
+  };
+}
+
+/**
+ * Serves the FakeSpaceStore's records the way `SpaceReader.pullRepo` would:
+ * a snapshot without a head, otherwise the changes between the store and
+ * the syncer's copy, which it reads through `lookup` (as the real one does
+ * to verify each op).
+ */
+export class FakePuller implements SpaceRepoPuller {
+  readonly heads: Array<SpaceRepoHead | undefined> = [];
+  fail: Error | null = null;
+  empty = false;
+  onPull: (() => Promise<void>) | null = null;
+  private rev = 0;
+  private readonly seen = new Map<string, Set<string>>();
+
+  constructor(private readonly store: FakeSpaceStore) {}
+
+  pull: SpaceRepoPuller["pull"] = async ({ spaceUri, repoDid, head, lookup }) => {
+    this.heads.push(head);
+    await this.onPull?.();
+    if (this.fail) throw this.fail;
+    if (this.empty) return { type: "empty" };
+
+    const prefix = `${spaceUri}/${repoDid}/`;
+    const current = new Map<string, { collection: string; rkey: string; cid: string; value: Record<string, unknown> }>();
+    for (const [uri, value] of this.store.records) {
+      if (!uri.startsWith(prefix)) continue;
+      const [collection, rkey] = uri.slice(prefix.length).split("/") as [string, string];
+      current.set(`${collection}/${rkey}`, { collection, rkey, cid: this.store.cids.get(uri)!, value });
+    }
+    const seen = this.seen.get(spaceUri) ?? new Set<string>();
+    const keys = new Set([...seen, ...current.keys()]);
+    this.seen.set(spaceUri, keys);
+    this.rev++;
+    const nextHead = { rev: `rev${this.rev}`, state: new Uint8Array([this.rev]) };
+    if (!head) {
+      return { type: "snapshot", head: nextHead, records: [...current.values()] } satisfies SpaceRepoPull;
+    }
+    const changes = [];
+    for (const key of keys) {
+      const [collection, rkey] = key.split("/") as [string, string];
+      const prev = await lookup(collection, rkey);
+      const cur = current.get(key);
+      if ((cur?.cid ?? null) !== prev) {
+        changes.push({ collection, rkey, cid: cur?.cid ?? null, prev, ...(cur ? { value: cur.value } : {}) });
+      }
+    }
+    return { type: "changes", head: nextHead, changes };
+  };
+}
+
+
+/** Serves FakeSpaceStore blobs by CID; tests may swap bytes to simulate corruption. */
+export class FakeBlobReader implements SpaceBlobReader {
+  constructor(private readonly store: FakeSpaceStore) {}
+
+  getBlob: SpaceBlobReader["getBlob"] = async ({ cid }) => {
+    const bytes = this.store.blobs.get(cid);
+    if (!bytes) throw new Error(`BlobNotFound ${cid}`);
+    return bytes;
   };
 }

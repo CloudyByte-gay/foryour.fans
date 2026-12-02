@@ -3,7 +3,6 @@ import { NSID } from "@foryour-fans/lexicons";
 import {
   AtRecordDeleteError,
   AtRecordPublishError,
-  AUDIENCE_SPACE_TYPE,
   nextTid,
   spaceRecordUri,
   type AudienceSpaceStore,
@@ -13,6 +12,7 @@ import {
   type CreatorOwnedContentRepositoryDeps,
   type GatedPublishResult,
 } from "./creatorOwnedRepository.js";
+import { ensureAudienceSpace } from "./audienceSpaces.js";
 import { PostMediaError } from "./media.js";
 import type { CreatePostInput } from "./types.js";
 
@@ -110,7 +110,12 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
       return super.publishGatedPost(did, input, createdAt);
     }
     const crypto = this.crypto!;
-    const space = await this.ensureAudienceSpace(input.creatorId, did, input.visibility, input.minimumTierId);
+    const space = await ensureAudienceSpace(this.prisma, this.spaceStore, this.managingApp, {
+      creatorId: input.creatorId,
+      creatorDid: did,
+      audience: input.visibility === "TIER" ? "TIER" : "SUBSCRIBERS",
+      minimumTierId: input.minimumTierId ?? null,
+    });
 
     const rkey = nextTid();
     const postUri = spaceRecordUri(space.spaceUri, did, NSID.post, rkey);
@@ -307,58 +312,6 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
           data: { sourceUri: null, sourceCid: null, pdsBlobCid: null, encrypted: false },
         }),
       ]);
-    }
-  }
-
-  /**
-   * The ACTIVE audience space for this audience, creating it on the
-   * creator's PDS first if needed. PDS first, then the row: a failure in
-   * between leaves at most an empty space on the PDS, which the next call
-   * can't see and so replaces — never a row pointing at no space. A
-   * concurrent creator for the same audience loses on the partial unique
-   * index and reuses the winner's row.
-   */
-  private async ensureAudienceSpace(
-    creatorId: string,
-    creatorDid: string,
-    visibility: CreatePostInput["visibility"],
-    minimumTierId: string | undefined,
-  ): Promise<AudienceSpace> {
-    const audience = visibility === "TIER" ? "TIER" : "SUBSCRIBERS";
-    const tierId = audience === "TIER" ? (minimumTierId ?? null) : null;
-    if (audience === "TIER" && !tierId) {
-      throw new AtRecordPublishError("A TIER post needs a minimum tier to choose its audience space.", undefined);
-    }
-    const where = { creatorId, status: "ACTIVE" as const, audience, minimumTierId: tierId } as const;
-    const existing = await this.prisma.audienceSpace.findFirst({ where });
-    if (existing) {
-      return existing;
-    }
-
-    const skey = nextTid();
-    const { spaceUri } = await this.spaceStore.createAudienceSpace(creatorDid, {
-      managingApp: this.managingApp,
-      skey,
-    });
-    try {
-      return await this.prisma.audienceSpace.create({
-        data: {
-          creatorId,
-          authorityDid: creatorDid,
-          spaceType: AUDIENCE_SPACE_TYPE,
-          skey,
-          spaceUri,
-          audience,
-          minimumTierId: tierId,
-          managingApp: this.managingApp,
-        },
-      });
-    } catch (error) {
-      const winner = await this.prisma.audienceSpace.findFirst({ where });
-      if (winner) {
-        return winner;
-      }
-      throw error;
     }
   }
 }

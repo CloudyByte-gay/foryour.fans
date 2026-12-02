@@ -308,6 +308,8 @@ export class AudienceSpaceSyncer {
     // No row yet: most likely a publish still between its PDS write and its
     // row insert. Only after the grace period is it a missing row.
     if (!ripe) return "pending";
+    // A step 04 migration copy, staged until cutover points the row at it.
+    if (await this.isStagedMigrationCopy(copy.uri)) return "pending";
 
     const summary = (copy.pending ?? {}) as PendingSummary;
     if (summary.keyRef !== copy.uri) return { skip: "invalid-record" };
@@ -347,6 +349,11 @@ export class AudienceSpaceSyncer {
     return "applied";
   }
 
+  private async isStagedMigrationCopy(uri: string): Promise<boolean> {
+    const item = await this.prisma.spacesMigrationItem.findUnique({ where: { targetUri: uri }, select: { state: true } });
+    return item !== null && item.state !== "REMOVED";
+  }
+
   private async applyPostDelete(copy: SpaceRecordCopy, ripe: boolean, now: Date): Promise<Outcome> {
     if (!ripe) return "pending";
     // Re-read after the grace period: an edit has moved the row to its new
@@ -370,7 +377,7 @@ export class AudienceSpaceSyncer {
       }
       return "applied";
     }
-    if (!ripe) return "pending";
+    if (!ripe || (await this.isStagedMigrationCopy(copy.uri))) return "pending";
     // Media rows can't be rebuilt from a record: the plaintext lives in app
     // object storage, keyed by a row we don't have.
     return { skip: "no-local-asset" };

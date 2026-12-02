@@ -138,14 +138,15 @@ model Creator {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tiers          SubscriptionTier[]
-  subscriptions  Subscription[]
-  payoutAccount  PayoutAccount?
-  posts          Post[]
-  handleHistory  CreatorHandleHistory[]
-  mediaAssets    MediaAsset[]
-  contentKeys    ContentKey[]
-  audienceSpaces AudienceSpace[]
+  tiers           SubscriptionTier[]
+  subscriptions   Subscription[]
+  payoutAccount   PayoutAccount?
+  posts           Post[]
+  handleHistory   CreatorHandleHistory[]
+  mediaAssets     MediaAsset[]
+  contentKeys     ContentKey[]
+  audienceSpaces  AudienceSpace[]
+  spacesMigration SpacesCreatorMigration?
 
   /// Phase 14 — users this creator has banned from their own content/comments.
   /// See CreatorBlock below; distinct from the generic, portable UserBlock.
@@ -758,7 +759,8 @@ model AudienceSpace {
 
   status AudienceSpaceStatus @default(ACTIVE)
 
-  repoSyncs SpaceRepoSync[]
+  repoSyncs      SpaceRepoSync[]
+  migrationItems SpacesMigrationItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -826,6 +828,123 @@ model SpaceRecordCopy {
   @@unique([repoSyncId, collection, rkey])
   @@index([repoSyncId, appliedAt])
   @@map("space_record_copies")
+}
+
+/// Spaces step 04 (docs/spaces-migration-rehearsal.md): where a creator is in
+/// the runbook's migration of existing gated content into audience spaces.
+/// No row = LEGACY (never migrated). Only COPYING, VERIFIED and BLOCKED are
+/// written by the step 04b job; the rest are for cutover and rollback.
+enum SpacesMigrationState {
+  COPYING
+  VERIFIED
+  SPACES_PRIMARY
+  ROLLING_BACK
+  BLOCKED
+  RETIRED
+}
+
+/// One run of `migrate:spaces --execute`: the durable job ID an operator
+/// resumes or audits. Items belong to the creator's migration, not to a
+/// run, so a rerun picks up exactly where the last one stopped.
+model SpacesMigrationJob {
+  id          String    @id @default(uuid()) @db.Uuid
+  creatorDids String[]
+  /// The CLI options the run was started with (no secrets).
+  options     Json
+  /// RUNNING | FINISHED | FAILED
+  status      String
+  /// Sanitized per-creator counts; never bodies, hashes of bodies or fan identities.
+  summary     Json?
+  error       String?
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+
+  @@map("spaces_migration_jobs")
+}
+
+/// A creator's migration (one per creator). `journalCursor` is the last
+/// SpacesMigrationJournal id this migration has reconciled.
+model SpacesCreatorMigration {
+  id            String               @id @default(uuid()) @db.Uuid
+  creatorId     String               @unique @db.Uuid
+  creator       Creator              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  state         SpacesMigrationState @default(COPYING)
+  blockedReason String?
+  journalCursor BigInt               @default(0)
+  lastJobId     String?              @db.Uuid
+  lastError     String?
+  verifiedAt    DateTime?
+  cutoverAt     DateTime?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  items SpacesMigrationItem[]
+
+  @@map("spaces_creator_migrations")
+}
+
+/// One source object (a gated post, or a media asset attached to one) and
+/// its copy in an audience space. The target rkey and content key are
+/// chosen once and persisted before any PDS write, so a retry overwrites
+/// the same record with the same key rather than writing a duplicate.
+/// Nothing points a Post or MediaAsset row at the target until cutover.
+model SpacesMigrationItem {
+  id              String                 @id @default(uuid()) @db.Uuid
+  migrationId     String                 @db.Uuid
+  migration       SpacesCreatorMigration @relation(fields: [migrationId], references: [id], onDelete: Cascade)
+  /// "post" | "media"
+  kind            String
+  /// Post.id or MediaAsset.id.
+  sourceId        String                 @db.Uuid
+  audienceSpaceId String?                @db.Uuid
+  audienceSpace   AudienceSpace?         @relation(fields: [audienceSpaceId], references: [id], onDelete: Restrict)
+  targetRkey      String?
+  targetUri       String?                @unique
+  targetCid       String?
+  /// Media only: the uploaded (encrypted) blob.
+  blobCid         String?
+  algorithm       String?
+  /// Envelope-wrapped content key (as ContentKey.wrappedKey). Becomes a
+  /// ContentKey row at cutover.
+  wrappedKey      String?
+  /// SHA-256 over the source's canonical fields (post: body, audience,
+  /// createdAt, attachments' hashes; media: bytes, type). Never logged.
+  sourceHash      String?
+  /// The sourceHash the target currently holds; differs → rewrite.
+  writtenHash     String?
+  /// SHA-256 of the plaintext body/bytes alone, for verification.
+  contentHash     String?
+  /// PENDING | WRITTEN | VERIFIED | REMOVE_PENDING | REMOVED | FAILED | BLOCKED
+  state           String                 @default("PENDING")
+  blockedReason   String?
+  attempts        Int                    @default(0)
+  lastError       String?
+  writtenAt       DateTime?
+  verifiedAt      DateTime?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@unique([migrationId, kind, sourceId])
+  @@index([migrationId, state])
+  @@map("spaces_migration_items")
+}
+
+/// Change journal for creators with a migration in progress, written by a
+/// database trigger on posts, post_media and media_assets (see the
+/// 20261202000000_spaces_migration migration), so no write path can skip
+/// it. Entries are change markers; the job re-reads current source state.
+model SpacesMigrationJournal {
+  id        BigInt   @id @default(autoincrement())
+  creatorId String   @db.Uuid
+  /// "post" | "post_media" | "media_asset"
+  entity    String
+  entityId  String   @db.Uuid
+  /// INSERT | UPDATE | DELETE
+  op        String
+  createdAt DateTime @default(now())
+
+  @@index([creatorId, id])
+  @@map("spaces_migration_journal")
 }
 
 enum ContentKeyAudience {

@@ -3,10 +3,9 @@ import { getPrismaClient, type PrismaClient } from "@foryour-fans/database";
 import { encryptBytes, encryptText, generateContentKey, wrapContentKey } from "@foryour-fans/media";
 import { NSID } from "@foryour-fans/lexicons";
 import { afterAll, describe, expect, it } from "vitest";
-import { type SpaceRepoHead, type SpaceRepoPull, type SpaceRepoPuller } from "@foryour-fans/atproto";
 import { AtprotoSpacesContentRepository } from "./atprotoSpacesRepository.js";
 import { FakePds } from "./fakePds.js";
-import { FakeSpaceStore } from "./fakeSpaceStore.js";
+import { FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js";
 import { AudienceSpaceSyncer } from "./spaceSync.js";
 import type { ContentCrypto } from "./types.js";
 
@@ -19,56 +18,6 @@ const crypto: ContentCrypto = {
   wrapKey: (key) => wrapContentKey(key, "space-sync-test-wrap-secret"),
   encryptBytes,
 };
-
-/**
- * Serves the FakeSpaceStore's records the way `SpaceReader.pullRepo` would:
- * a snapshot without a head, otherwise the changes between the store and
- * the syncer's copy, which it reads through `lookup` (as the real one does
- * to verify each op).
- */
-class FakePuller implements SpaceRepoPuller {
-  readonly heads: Array<SpaceRepoHead | undefined> = [];
-  fail: Error | null = null;
-  empty = false;
-  onPull: (() => Promise<void>) | null = null;
-  private rev = 0;
-  private readonly seen = new Map<string, Set<string>>();
-
-  constructor(private readonly store: FakeSpaceStore) {}
-
-  pull: SpaceRepoPuller["pull"] = async ({ spaceUri, repoDid, head, lookup }) => {
-    this.heads.push(head);
-    await this.onPull?.();
-    if (this.fail) throw this.fail;
-    if (this.empty) return { type: "empty" };
-
-    const prefix = `${spaceUri}/${repoDid}/`;
-    const current = new Map<string, { collection: string; rkey: string; cid: string; value: Record<string, unknown> }>();
-    for (const [uri, value] of this.store.records) {
-      if (!uri.startsWith(prefix)) continue;
-      const [collection, rkey] = uri.slice(prefix.length).split("/") as [string, string];
-      current.set(`${collection}/${rkey}`, { collection, rkey, cid: this.store.cids.get(uri)!, value });
-    }
-    const seen = this.seen.get(spaceUri) ?? new Set<string>();
-    const keys = new Set([...seen, ...current.keys()]);
-    this.seen.set(spaceUri, keys);
-    this.rev++;
-    const nextHead = { rev: `rev${this.rev}`, state: new Uint8Array([this.rev]) };
-    if (!head) {
-      return { type: "snapshot", head: nextHead, records: [...current.values()] } satisfies SpaceRepoPull;
-    }
-    const changes = [];
-    for (const key of keys) {
-      const [collection, rkey] = key.split("/") as [string, string];
-      const prev = await lookup(collection, rkey);
-      const cur = current.get(key);
-      if ((cur?.cid ?? null) !== prev) {
-        changes.push({ collection, rkey, cid: cur?.cid ?? null, prev, ...(cur ? { value: cur.value } : {}) });
-      }
-    }
-    return { type: "changes", head: nextHead, changes };
-  };
-}
 
 const createdDids: string[] = [];
 const objectBytes = new Map<string, Uint8Array>();

@@ -25,6 +25,10 @@ text-post storage, then media, then the sync worker. Steps 04–05 still need
 their own decision, and production still needs every gate in the readiness
 review.
 
+On 2026-12-02 the owner extended it to step 04 (migration), same conditions.
+Step 04 is tracked in [the migration rehearsal report](./spaces-migration-rehearsal.md).
+The OAuth refresh-lock blocker listed below is fixed by step 04a (#47).
+
 ## What exists
 
 | Piece | Where | What it does |
@@ -288,7 +292,7 @@ Evidence: 12 unit tests (`spaceSync.test.ts`, a fake puller that diffs through `
 
 ### Not done in step 03 yet
 
-- **The worker shares creator OAuth sessions with the API, and token refresh only has an in-process lock** (`requestLocalLock`). Two processes refreshing the same session at once can invalidate it. A distributed lock (e.g. Redis) is needed before running the worker against real creators.
+- ~~The worker shares creator OAuth sessions with the API, and token refresh only has an in-process lock.~~ Fixed in step 04a (#47): every entrypoint passes `createRedisRequestLock`.
 - Polling only: no `notifySpaceUpdate` registration, so freshness is the poll interval.
 - Only the creator's repo is synced. Fans never write into the space today.
 - `SpaceNotFound` or a deleted space is logged as a failed pull, not handled (lifecycle, below).
