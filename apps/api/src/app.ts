@@ -203,13 +203,12 @@ export function buildApp({
     keyGenerator: (request) => request.ip,
   });
 
-  registerErrorHandler(app, errorReporter ?? new LoggingErrorReporter(app.log));
-
   // Phase 15 — "metrics". A Prometheus scrape target plus a per-request
   // duration observation on every route (the onResponse hook below) — see
   // metrics.ts for why this uses its own Registry rather than prom-client's
   // process-wide default one.
   const metrics = createMetrics();
+  registerErrorHandler(app, errorReporter ?? new LoggingErrorReporter(app.log), metrics.spaces);
   app.register(metricsRoutes, { registry: metrics.registry });
   app.addHook("onResponse", (request, reply, done) => {
     metrics.httpRequestDuration.observe(
@@ -258,6 +257,7 @@ export function buildApp({
         : [oauthClientMetadataUrl(env.PUBLIC_URL)],
       creatorCohort: env.ATPROTO_SPACES_CREATOR_DIDS,
       resolveSigningKey: resolveSpaceSigningKey,
+      metrics: metrics.spaces,
     });
   }
 
@@ -306,12 +306,13 @@ export function buildApp({
     await scope.register(tiersRoutes, { prisma, publishAtRecord, deleteAtRecord });
     await scope.register(subscriptionsRoutes, { prisma, paymentProvider });
     await scope.register(payoutsRoutes, { prisma, payoutProvider });
-    await scope.register(dashboardRoutes, { prisma, contentRepository, payoutProvider, spacePostBodies });
-    await scope.register(postsRoutes, { prisma, contentRepository, likeService: likes, spacePostBodies });
+    const bodies = spacePostBodies ? { service: spacePostBodies, metrics: metrics.spaces } : undefined;
+    await scope.register(dashboardRoutes, { prisma, contentRepository, payoutProvider, spacePostBodies: bodies });
+    await scope.register(postsRoutes, { prisma, contentRepository, likeService: likes, spacePostBodies: bodies });
     await scope.register(commentsRoutes, { prisma, contentRepository });
     await scope.register(likesRoutes, { prisma, contentRepository, likeService: likes });
     await scope.register(mediaRoutes, { prisma, objectStorage, mediaProcessor, contentRepository });
-    await scope.register(feedRoutes, { prisma, contentRepository, likeService: likes, spacePostBodies });
+    await scope.register(feedRoutes, { prisma, contentRepository, likeService: likes, spacePostBodies: bodies });
     await scope.register(contentKeysRoutes, {
       prisma,
       keyGrantService,

@@ -9,6 +9,7 @@ import {
 } from "@foryour-fans/atproto";
 import type { PrismaClient } from "@foryour-fans/database";
 import { evaluateSpaceAccess, isKnownSpaceAuthority } from "@foryour-fans/subscriptions";
+import type { SpacesMetrics } from "../metrics.js";
 import type { FastifyInstance } from "fastify";
 import type { Redis } from "ioredis";
 import { z } from "zod";
@@ -24,6 +25,7 @@ export interface SpacesRoutesOptions {
   resolveSigningKey: SigningKeyResolver;
   /** Per-IP limit. Space hosts call once per credential mint and per write notification. */
   rateLimitMax?: number;
+  metrics?: SpacesMetrics;
 }
 
 const querySchema = z.object({
@@ -99,6 +101,7 @@ export async function spacesRoutes(app: FastifyInstance, opts: SpacesRoutesOptio
       const ref = parseSpaceRef(parsed.data.space);
       if (!ref || ref.spaceType !== AUDIENCE_SPACE_TYPE) {
         request.log.info({ reason: "unknown-space" }, "spaces checkAccess: denied");
+        opts.metrics?.checkAccessDecisions.inc({ decision: "denied", reason: "unknown-space" });
         return reply.status(200).send({ read: false, write: false });
       }
 
@@ -115,6 +118,7 @@ export async function spacesRoutes(app: FastifyInstance, opts: SpacesRoutesOptio
         { reason: decision.reason, read: decision.read, write: decision.write },
         "spaces checkAccess: decided",
       );
+      opts.metrics?.checkAccessDecisions.inc({ decision: decision.read ? "allowed" : "denied", reason: decision.reason });
       return reply.status(200).send({ read: decision.read, write: decision.write });
     },
   );

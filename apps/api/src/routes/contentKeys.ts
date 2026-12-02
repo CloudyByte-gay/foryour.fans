@@ -31,8 +31,15 @@ const exportBodySchema = z.object({
 });
 
 const grantBodySchema = z.object({
-  /** AT URI of the gated fans.foryour.post (or fans.foryour.media) record. */
-  subjectUri: z.string().min(1).startsWith("at://"),
+  /**
+   * URI of the gated fans.foryour.post (or fans.foryour.media) record: an
+   * `at://` URI in a public repo, or an `at:space/` URI for a record in an
+   * audience space (Spaces steps 03+; found missing by the step 05d matrix).
+   */
+  subjectUri: z
+    .string()
+    .min(1)
+    .refine((uri) => uri.startsWith("at://") || uri.startsWith("at:space/"), "subjectUri must be an at:// or at:space/ URI"),
 });
 
 /**

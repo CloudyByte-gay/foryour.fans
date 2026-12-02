@@ -1,4 +1,4 @@
-# Spaces implementation (steps 02–03)
+# Spaces implementation (steps 02–05)
 
 Written **2026-12-01**. Status: **built, disabled by default, refused in production.**
 Step 03 can store new gated text posts and their media in a space behind a
@@ -355,6 +355,24 @@ step 05 forbids:
 | `lib/post.ts` `PUBLIC_POST_WARNING`, About page, home page, Hero | "Subscriber-only content is never published as a public record": true wherever users are. Space records aren't public, and the creator-owned public-repo gated path (which does publish ciphertext) is refused in production by `config/env.ts` (Phase 15). Since 04c the Spaces repository no longer falls back to it. | None. |
 | `components/creator/PrivateStoragePanel.tsx`, `lib/spaces.ts` (05b) | Written to these rules: who holds keys, what the host sees, saved copies aren't recalled, no prompt to change hosts, unsupported creators stay private with foryour.fans. | — |
 | `docs/creator-owned-pds.md`, `docs/atproto-spaces.md`, `docs/architecture.md` | "Revocable" there refers to grant records and future access; the docs already say copies already replicated or downloaded can't be erased. | None. |
+
+## Step 05d: verification
+
+- **Security matrix** (`apps/api/test/spacesVerification.test.ts`): read path
+  and key grant agree for every actor; public surfaces never carry a body;
+  missing mappings fail closed. Found and fixed: the key grant refused
+  `at:space/` URIs.
+- **Browser:** the e2e API (`apps/api/test/e2e/fakeServer.ts`) writes every
+  gated post through the Spaces path; all 41 Playwright tests pass, including
+  `e2e/subscriber-spaces.spec.ts`.
+- **Metrics:** `spaces_post_bodies_total{outcome}`, `spaces_fence_refusals_total`,
+  `spaces_checkaccess_decisions_total{decision,reason}`. Labels are fixed
+  sets, never identifiers.
+- **Measured:** the read path's cost, in-process (see the readiness review's
+  step 05 evidence).
+- **Canary and decision:** [canary runbook](./spaces-canary-runbook.md);
+  production stays **DEFER** with the gaps listed in
+  [the readiness review](./spaces-production-readiness.md#decision).
 
 ## Not done in step 02 (blockers for step 03 and production)
 

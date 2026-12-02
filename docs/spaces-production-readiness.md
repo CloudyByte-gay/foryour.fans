@@ -300,16 +300,67 @@ lifetimes; the next review confirms or adjusts them):
 - **Authority takedown.** Credentials already issued stay valid until expiry,
   so the 10-min lifetime bounds exposure after a takedown.
 
+## Step 05 evidence (2026-12-02)
+
+Steps 02–05 were built under the owner's waiver (disabled, production
+refused, synthetic data only). This is what they established against the
+staging acceptance plan above, and what they did not.
+
+| Area | Evidence | Status |
+|---|---|---|
+| **Access: subscription states, tiers, blocks, the creator** | API matrix (`apps/api/test/spacesVerification.test.ts`). For the creator, the right/higher/lower tier, PENDING, PAST_DUE, CANCELED, EXPIRED, a lapsed period, a creator block and no subscription: the web read path and the key grant agree on every space post. Anonymous viewers get locked stubs. `checkAccess` covers the same decisions for PDS reads (step 02 tests, live 19/19). | Met in tests; one PDS |
+| **Access: wrong app, forged `iss`, missing `repo`/`clientId`** | Step 02 unit tests and the live run (attested vs. unattested client). | Met in tests; one PDS |
+| **Privacy: bodies off public surfaces** | Matrix: `/feed`, creator feed and posts, `/search`, `/discover` never contain a body. Open Graph metadata never uses gated text. Postgres holds ciphertext only. Space records stay off public repo endpoints (live, step 03). Metrics carry no identifiers. | Met for the surfaces tested. Logs reviewed in code, not by a log scan |
+| **Missing mappings, deleted/suspended actors** | Missing key → `bodyUnavailable` and grant 404. Suspended creator → 404 and grant denied. Deleted space → the sync worker's empty-repo handling soft-deletes rows after the grace period (unit test). | Met in tests. `SpaceDeleted` and policy drift are not handled as lifecycle events |
+| **Browser** | The Playwright suite (41) runs with every gated post on the Spaces path. `e2e/subscriber-spaces.spec.ts` checks a visitor sees a locked post and a subscriber the decrypted body, on the post page and the feed. | Met (in-memory space store) |
+| **Revocation** | Web reads re-check entitlement on every request (immediate). Other apps lose access at the next credential mint (≤ 10 min). Push revocation (`notifyCredentialsRevoked`) is not built. | **Not met** for the p99 ≤ 60 s budget for other apps |
+| **Private sync freshness** | Our own writes are visible to entitled viewers at once (row and cache written at publish). Writes by other apps arrive after the poll interval plus grace (default 5 + 10 min). | **Not met** for other apps' writes (budget p95 ≤ 30 s). Needs `notifySpaceUpdate` |
+| **`checkAccess` latency, load** | Not measured under load. A 20-post subscriber feed, in-process on a laptop: private p50/p95/p99 = 8.8/19.9/28.0 ms; space = 12.6/29.2/52.4 ms. | **Not measured** at projected subscriber counts |
+| **Private media** | Images ≤ 5 MB encrypted in spaces. Object storage still serves fans. | Video over 5 MB **not supported** |
+| **Migration, rollback** | Resumable copy, fenced cutover, lossless rollback; live on one PDS ([rehearsal](./spaces-migration-rehearsal.md)). | Backup restore, rebuild without legacy bodies or S3, and a second PDS **owed** |
+| **Product** | Read path (05a), creator status and consent (05b), copy audit (05c). | Met |
+| **Observability** | `spaces_post_bodies_total`, `spaces_fence_refusals_total`, `spaces_checkaccess_decisions_total`, sync-worker pass logs; thresholds in the [canary runbook](./spaces-canary-runbook.md). | Met for staging; not wired to an alerting system |
+
+A bug found by this step's verification: since step 03 the key grant had
+refused every `at:space/` URI, so no client could get the key for a space
+record. Fixed in 05d.
+
 ## Decision
 
 - **Prerequisite GO/DEFER for steps 02–05: DEFER.** Re-run step 01 once gaps 1–2
   are closed. Both depend on things outside the codebase: an upstream or
   commissioned security review, and written policy from a host (or a decision
   to self-host the PDS).
-- **Production GO/DEFER: DEFER.** Every staging, rehearsal, revocation,
-  portability and product gate still needs evidence. Project-side fixes
-  (`canAccess` period-end check, tier ownership, `space:` OAuth scopes, key
-  recovery) can proceed independently and do not depend on Spaces.
+- **Production GO/DEFER: DEFER** (re-assessed 2026-12-02, after step 05).
+  The project-side product and verification work is done; these gaps remain:
+  1. **No independent security review** of the Spaces protocol and our
+     integration (gap 1 above).
+  2. **No host policy on adult content in spaces** (gap 2), or a decision to
+     self-host the PDS.
+  3. **One reference PDS only.** The plan needs two, then a third-party beta
+     host.
+  4. **Revocation for other apps** is bounded by the 10-minute credential,
+     not p99 ≤ 60 s: push revocation is not built.
+  5. **Sync freshness for other apps' writes** is minutes, not p95 ≤ 30 s:
+     `notifySpaceUpdate` is not registered.
+  6. **No load measurements** of `checkAccess`, credential minting or the read
+     path at projected subscriber counts.
+  7. **Video over 5 MB** can't go into a space.
+  8. **Rehearsals owed:** backup restore with keys, rebuild without legacy
+     bodies or S3, account migration between PDS hosts.
+  9. **Production config:** Spaces content requires
+     `CREATOR_OWNED_GATED_CONTENT_ENABLED`, which production refuses (it also
+     enables the public-repo gated path). Step 06 must decouple them.
+  10. **Lifecycle not handled:** `SpaceDeleted`, policy drift, orphaned empty
+      spaces, and retirement (deleting retained snapshots and legacy copies).
+  11. **Independent product blockers** unrelated to Spaces: no real payment
+      or payout processor, age verification and KYC vendors
+      (docs/final-architecture.md).
+
+  A reviewable staging canary plan is in
+  [the canary runbook](./spaces-canary-runbook.md). Production rollout
+  (step 06) needs its own authorization and gaps 1–3 and 9 closed at
+  minimum.
 
 If the project chooses to self-host the PDS, gap 2 becomes a policy decision
 for this project rather than a dependency on another host.
