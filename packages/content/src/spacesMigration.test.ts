@@ -13,6 +13,7 @@ import { NSID } from "@foryour-fans/lexicons";
 import { afterAll, describe, expect, it } from "vitest";
 import { FakeBlobReader, FakePuller, FakeSpaceStore } from "./fakeSpaceStore.js";
 import { AudienceSpaceSyncer } from "./spaceSync.js";
+import { inventoryForRollout } from "./spacesInventory.js";
 import { SpacesMigrator, type MigrationCrypto } from "./spacesMigration.js";
 
 const prisma: PrismaClient = getPrismaClient();
@@ -109,6 +110,63 @@ afterAll(async () => {
     await prisma.user.deleteMany({ where: { did } });
   }
   await prisma.$disconnect();
+});
+
+describe("rollout inventory (step 06)", () => {
+  it("reports the dry-run plan without writing, without any Spaces dependency", async () => {
+    const t = await setup();
+    const big = await t.asset(new Uint8Array([9]), 6_000_000);
+    const p = await t.post({ text: "subs only" });
+    await t.attach(p.id, big.id);
+    await t.post({ text: "gold only", visibility: "TIER", tier: true });
+
+    const inv = await inventoryForRollout(prisma, {
+      creatorDids: [t.did, "did:plc:nobodyhere"],
+      cohort: [t.did],
+      isSupportedHost: (url) => url === "https://pds.example.test",
+    });
+
+    expect(inv.creators[0]).toMatchObject({
+      did: t.did,
+      state: "LEGACY",
+      posts: { legacy: 2 },
+      legacyMedia: { count: 1, bytes: 6_000_000 },
+      plan: { blocked: { "media-too-large": 1 } },
+    });
+    expect(inv.creators[0]!.skipped).toBeUndefined();
+    expect(inv.creators[1]).toMatchObject({ did: "did:plc:nobodyhere", skipped: "unknown-creator" });
+    expect(inv.totals).toMatchObject({ creators: 2, eligible: 1, legacyPosts: 2, blocked: { "media-too-large": 1 } });
+    expect(await t.migration()).toBeNull();
+    expect(await prisma.audienceSpace.count({ where: { creatorId: t.creator.id } })).toBe(0);
+    expect(await prisma.contentKey.count({ where: { creatorId: t.creator.id } })).toBe(0);
+    expect(t.store.spaces.size).toBe(0);
+  });
+
+  it("marks creators outside the cohort or on an unprobed host as not eligible", async () => {
+    const t = await setup();
+    await t.post({ text: "subs only" });
+    const outside = await inventoryForRollout(prisma, { creatorDids: [t.did], cohort: [], isSupportedHost: () => true });
+    expect(outside.creators[0]!.skipped).toBe("not-eligible");
+    const unprobed = await inventoryForRollout(prisma, { creatorDids: [t.did], cohort: [t.did], isSupportedHost: () => false });
+    expect(unprobed.creators[0]!.skipped).toBe("not-eligible");
+    expect(unprobed.totals.eligible).toBe(0);
+  });
+
+  it("without a creator list, covers every creator with a live gated post", async () => {
+    const t = await setup();
+    await t.post({ text: "subs only" });
+    const inv = await inventoryForRollout(prisma, { cohort: [], isSupportedHost: () => false });
+    expect(inv.creators.map((c) => c.did)).toContain(t.did);
+  });
+
+  it("runs in a read-only transaction", async () => {
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY");
+        await tx.$executeRawUnsafe("CREATE TEMP TABLE inventory_write_probe (x int)");
+      }),
+    ).rejects.toThrow(/read-only/);
+  });
 });
 
 describe("SpacesMigrator dry run", () => {

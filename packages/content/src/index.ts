@@ -44,6 +44,8 @@ export { AudienceSpaceSyncer, SpaceSyncConflictError } from "./spaceSync.js";
 export type { AudienceSpaceSyncerDeps, SpaceSyncResult } from "./spaceSync.js";
 export { ensureAudienceSpace } from "./audienceSpaces.js";
 export { SpacesMigrator } from "./spacesMigration.js";
+export { inventoryForRollout } from "./spacesInventory.js";
+export type { RolloutInventory, RolloutInventoryOptions } from "./spacesInventory.js";
 export type { CreatorMigrationReport, MigrationCrypto, PostClass, SpacesMigratorDeps } from "./spacesMigration.js";
 export { isSpacesMigrationFenceError, spacesRoutingFor } from "./spacesRouting.js";
 export type { SpacesRouting } from "./spacesRouting.js";
