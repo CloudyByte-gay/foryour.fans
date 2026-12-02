@@ -31,3 +31,22 @@ describe("createOAuthClient scopes", () => {
     expect(await metadataScope([creatorSpacesScope()])).toBe(`${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}`);
   });
 });
+
+describe("createOAuthClient refresh lock", () => {
+  it("runs session restores (and so refreshes) under the injected lock, keyed by DID", async () => {
+    const names: string[] = [];
+    const client = await createOAuthClient({
+      config: { publicUrl: "http://127.0.0.1:3000", mode: "loopback" },
+      stateStore: memoryStore() as NodeSavedStateStore,
+      sessionStore: memoryStore() as NodeSavedSessionStore,
+      requestLock: async (name, fn) => {
+        names.push(name);
+        return fn();
+      },
+    });
+    // No stored session: restore fails, but only after taking the lock.
+    await expect(client.restore("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa")).rejects.toThrow();
+    expect(names).toHaveLength(1);
+    expect(names[0]).toContain("did:plc:aaaaaaaaaaaaaaaaaaaaaaaa");
+  });
+});

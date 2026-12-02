@@ -5,11 +5,12 @@ import {
   createOAuthClient,
   creatorSpacesScope,
   isSupportedSpacesHost,
+  OAUTH_REFRESH_LOCK_PREFIX,
 } from "@foryour-fans/atproto";
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
 import { AudienceSpaceSyncer } from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
-import { getRedisClient } from "@foryour-fans/shared";
+import { createRedisRequestLock, getRedisClient } from "@foryour-fans/shared";
 import pino from "pino";
 import { loadEnv } from "./config/env.js";
 
@@ -48,6 +49,7 @@ const oauthClient = await createOAuthClient({
   },
   stateStore: createRedisStateStore(redis),
   sessionStore: createPrismaSessionStore(prisma),
+  requestLock: createRedisRequestLock(redis, { keyPrefix: OAUTH_REFRESH_LOCK_PREFIX }),
 });
 
 const syncer = new AudienceSpaceSyncer(prisma, {

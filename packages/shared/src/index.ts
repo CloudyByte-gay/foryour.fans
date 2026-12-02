@@ -15,3 +15,4 @@ export function assertDid(value: string): Did {
 
 export { getRedisClient } from "./redis.js";
 
+export { createRedisRequestLock, LockTimeoutError, type RedisRequestLockOptions, type RequestLock } from "./redisLock.js";

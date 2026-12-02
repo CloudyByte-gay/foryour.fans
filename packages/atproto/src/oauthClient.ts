@@ -1,4 +1,4 @@
-import { requestLocalLock } from "@atproto/oauth-client";
+import { requestLocalLock, type RuntimeLock } from "@atproto/oauth-client";
 import type { OAuthSession } from "@atproto/oauth-client-node";
 import {
   NodeOAuthClient,
@@ -59,7 +59,19 @@ export interface CreateOAuthClientOptions {
   config: AtprotoOAuthConfig;
   stateStore: NodeSavedStateStore;
   sessionStore: NodeSavedSessionStore;
+  /**
+   * Serializes token refreshes per DID. Every process that restores the
+   * same sessions (API replicas, the Spaces sync worker, migration jobs)
+   * must share one lock, or two concurrent refreshes spend the same
+   * single-use refresh token and the grant is revoked: pass
+   * `createRedisRequestLock(redis, { keyPrefix: OAUTH_REFRESH_LOCK_PREFIX })`.
+   * Defaults to `requestLocalLock`, correct only for a lone process.
+   */
+  requestLock?: RuntimeLock;
 }
+
+/** Redis key prefix for the shared OAuth refresh lock. */
+export const OAUTH_REFRESH_LOCK_PREFIX = "atproto:oauth:refresh-lock:";
 
 export function oauthCallbackRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/auth/atproto/callback`;
@@ -77,6 +89,7 @@ export async function createOAuthClient({
   config,
   stateStore,
   sessionStore,
+  requestLock = requestLocalLock,
 }: CreateOAuthClientOptions): Promise<NodeOAuthClient> {
   const redirectUri = oauthCallbackRedirectUri(config.publicUrl);
   const scope = [BASE_OAUTH_SCOPE, ...(config.additionalScopes ?? [])].join(" ");
@@ -93,7 +106,7 @@ export async function createOAuthClient({
       }),
       stateStore,
       sessionStore,
-      requestLock: requestLocalLock,
+      requestLock,
     });
   }
 
@@ -123,9 +136,6 @@ export async function createOAuthClient({
     keyset,
     stateStore,
     sessionStore,
-    // A single in-process lock is only correct for a single API replica.
-    // Phase 16 (multi-replica k8s) must replace this with a distributed
-    // lock (e.g. Redlock over Redis) before scaling apps/api horizontally.
-    requestLock: requestLocalLock,
+    requestLock,
   });
 }
