@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { Agent } from "@atproto/api";
 import { TID } from "@atproto/common-web";
 import type { OAuthSession } from "@atproto/oauth-client-node";
@@ -10,8 +11,19 @@ import type { OAuthSession } from "@atproto/oauth-client-node";
  * update/delete of that same record (see SubscriptionTier.atRkey).
  */
 export function nextTid(): string {
-  return TID.nextStr();
+  // TID.nextStr() picks its clock id from only 32 values per process. With
+  // several processes writing (API replicas, workers, parallel test forks),
+  // two that share a clock id and draw in the same millisecond produce the
+  // same TID; the rkey columns are globally unique, so the insert fails. Use
+  // the full 10-bit clock id space, still monotonic within this process.
+  const micros = Math.max(Date.now() * 1000, lastTidMicros + 1);
+  lastTidMicros = micros;
+  return TID.fromTime(micros, tidClockId).toString();
 }
+
+/** 0–1023: the whole clock-id range a TID can carry. */
+const tidClockId = randomInt(1024);
+let lastTidMicros = 0;
 
 export interface PutRecordParams {
   collection: string;
