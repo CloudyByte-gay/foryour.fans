@@ -26,6 +26,11 @@ export class FakeObjectStorage implements ObjectStorage {
     return bytes ? Promise.resolve(bytes) : Promise.reject(new Error(`No fake object ${key}`));
   }
 
+  putObjectBytes({ key, bytes }: { key: string; bytes: Uint8Array; contentType: string }): Promise<void> {
+    this.objects.set(key, bytes);
+    return Promise.resolve();
+  }
+
   createUploadUrl(params: { key: string; contentType: string }): Promise<{ uploadUrl: string; expiresAt: Date }> {
     this.uploadCalls.push(params);
     return Promise.resolve({ uploadUrl: `https://fake-storage.test/upload/${params.key}`, expiresAt: new Date(Date.now() + 60_000) });

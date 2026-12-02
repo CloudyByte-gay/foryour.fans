@@ -45,6 +45,7 @@ import {
   LikeService,
   PrivateContentRepository,
   SpaceLifecycle,
+  SpaceMediaRestorer,
   SpacesMigrator,
   spacesRoutingFor,
 } from "@foryour-fans/content";
@@ -465,6 +466,35 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
 
     await repo.deletePost(post.id, creatorId);
     expect(await fanRead(fanSession)).toHaveLength(0);
+  });
+
+  it("step 06d: restores lost object storage from the space through the real PDS", async () => {
+    const asCreator = async (did: string) => {
+      if (did !== creatorDid) throw new Error(`no session for ${did}`);
+      return creatorSession;
+    };
+    const plain = Buffer.from("restore-me: private bytes from the space");
+    const storageKey = `live/restore/${Date.now()}`;
+    storage.objects.set(storageKey, plain);
+    const asset = await prisma.mediaAsset.create({
+      data: { creatorId, storageKey, mimeType: "image/png", size: plain.length, status: "READY" },
+    });
+    await repo.createPost({ creatorId, visibility: "SUBSCRIBERS", text: "restore media", media: [{ mediaAssetId: asset.id, sortOrder: 0 }] });
+    storage.objects.delete(storageKey);
+
+    const readerOptions = { getAgent: asCreator, didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }) };
+    const restorer = new SpaceMediaRestorer(prisma, {
+      puller: createLexSpaceRepoPuller(readerOptions),
+      blobReader: createLexSpaceBlobReader(readerOptions),
+      unwrapKey: (w) => unwrapContentKey(w, WRAP_SECRET),
+      decryptBytes: (p, k) => decryptBytes(p as Parameters<typeof decryptBytes>[0], k),
+      readMediaBytes: async (key) => storage.objects.get(key) ?? null,
+      writeMediaBytes: (key, bytes, contentType) => storage.putObjectBytes({ key, bytes, contentType }),
+    });
+    const [report] = await restorer.restore({ creatorDids: [creatorDid], execute: true });
+    expect(report!.outcomes.restored).toBe(1);
+    expect(report!.outcomes["decrypt-failed"] ?? 0).toBe(0);
+    expect(Buffer.from(storage.objects.get(storageKey)!).equals(plain)).toBe(true);
   });
 
   it("the sync worker pulls a verified copy, then follows an outside delete incrementally", async () => {

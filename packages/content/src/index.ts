@@ -46,6 +46,8 @@ export { ensureAudienceSpace } from "./audienceSpaces.js";
 export { SpacesMigrator } from "./spacesMigration.js";
 export { inventoryForRollout } from "./spacesInventory.js";
 export { SpaceLifecycle } from "./spaceLifecycle.js";
+export { SpaceMediaRestorer } from "./spaceMediaRestore.js";
+export type { CreatorMediaRestoreReport, MediaRestoreOutcome, SpaceMediaRestoreDeps } from "./spaceMediaRestore.js";
 export type { OrphanSpace, SpaceLifecycleDeps, SpaceLifecycleOutcome, SpaceLifecycleResult } from "./spaceLifecycle.js";
 export type { RolloutInventory, RolloutInventoryOptions } from "./spacesInventory.js";
 export type { CreatorMigrationReport, MigrationCrypto, PostClass, SpacesMigratorDeps } from "./spacesMigration.js";

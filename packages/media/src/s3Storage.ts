@@ -67,6 +67,15 @@ export class S3ObjectStorage implements ObjectStorage {
     return res.Body.transformToByteArray();
   }
 
+  /**
+   * Writes an object server-side. Not part of `ObjectStorage`: only the
+   * Spaces media restore (packages/content spaceMediaRestore.ts) needs it,
+   * to put back plaintext recovered from a creator's space.
+   */
+  async putObjectBytes({ key, bytes, contentType }: { key: string; bytes: Uint8Array; contentType: string }): Promise<void> {
+    await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: bytes, ContentType: contentType }));
+  }
+
   async deleteObject({ key }: { key: string }): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
