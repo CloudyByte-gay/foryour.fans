@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { getPrismaClient, type PrismaClient } from "@foryour-fans/database";
-import { decryptText, encryptText, generateContentKey, unwrapContentKey, wrapContentKey } from "@foryour-fans/media";
+import {
+  decryptBytes,
+  decryptText,
+  encryptBytes,
+  encryptText,
+  generateContentKey,
+  unwrapContentKey,
+  wrapContentKey,
+} from "@foryour-fans/media";
 import { NSID } from "@foryour-fans/lexicons";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -9,7 +17,8 @@ import {
   spaceRecordUri,
   type AudienceSpaceStore,
 } from "@foryour-fans/atproto";
-import { AtprotoSpacesContentRepository } from "./atprotoSpacesRepository.js";
+import { AtprotoSpacesContentRepository, MAX_SPACE_MEDIA_PLAINTEXT_BYTES } from "./atprotoSpacesRepository.js";
+import { PostMediaError } from "./media.js";
 import { FakePds } from "./fakePds.js";
 import type { ContentCrypto } from "./types.js";
 
@@ -21,14 +30,34 @@ const crypto: ContentCrypto = {
   generateContentKey,
   encryptText,
   wrapKey: (key) => wrapContentKey(key, WRAP_SECRET),
+  encryptBytes,
+};
+
+/** Plaintext "object storage" for readMediaBytes, keyed by storageKey. */
+const objectBytes = new Map<string, Uint8Array>();
+const readMediaBytes = async (key: string) => {
+  const bytes = objectBytes.get(key);
+  if (!bytes) throw new Error(`no object ${key}`);
+  return bytes;
 };
 
 /** In-memory AudienceSpaceStore: spaces keyed by URI, records by record URI. */
 class FakeSpaceStore implements AudienceSpaceStore {
   readonly spaces = new Map<string, { did: string; managingApp: string }>();
   readonly records = new Map<string, Record<string, unknown>>();
+  readonly blobs = new Map<string, Uint8Array>();
   createCalls = 0;
+  uploadCalls = 0;
   failPut = false;
+  /** Fail puts to just this collection. */
+  failPutCollection: string | null = null;
+
+  uploadBlob = async (_did: string, bytes: Uint8Array, mimeType: string) => {
+    this.uploadCalls++;
+    const cid = `bafkblob${this.uploadCalls}${randomUUID().slice(0, 6)}`;
+    this.blobs.set(cid, bytes);
+    return { blob: { $type: "blob", ref: { $link: cid }, mimeType, size: bytes.length }, cid };
+  };
 
   createAudienceSpace = async (did: string, { managingApp, skey }: { managingApp: string; skey: string }) => {
     this.createCalls++;
@@ -42,7 +71,7 @@ class FakeSpaceStore implements AudienceSpaceStore {
     spaceUri: string,
     { collection, rkey, record }: { collection: string; rkey: string; record: Record<string, unknown> },
   ) => {
-    if (this.failPut) throw new Error("PDS down");
+    if (this.failPut || this.failPutCollection === collection) throw new Error("PDS down");
     if (!this.spaces.has(spaceUri)) throw new Error(`no such space ${spaceUri}`);
     const uri = spaceRecordUri(spaceUri, did, collection, rkey);
     this.records.set(uri, record);
@@ -79,6 +108,26 @@ async function makeTier(creator: { id: string; did: string }, sortOrder: number)
   });
 }
 
+async function makeAsset(creator: { id: string }, bytes: Uint8Array, opts: { size?: number } = {}) {
+  const storageKey = `test/${randomUUID()}`;
+  objectBytes.set(storageKey, bytes);
+  return prisma.mediaAsset.create({
+    data: {
+      creatorId: creator.id,
+      storageKey,
+      mimeType: "image/png",
+      size: opts.size ?? bytes.length,
+      width: 10,
+      height: 20,
+      status: "READY",
+    },
+  });
+}
+
+function mediaRecords(store: FakeSpaceStore) {
+  return [...store.records.entries()].filter(([, r]) => r.$type === NSID.media);
+}
+
 function makeRepo(
   pds: FakePds,
   store: FakeSpaceStore,
@@ -94,6 +143,7 @@ function makeRepo(
     spaceStore: store,
     managingApp: MANAGING_APP,
     isSpacesCreator,
+    readMediaBytes,
   });
 }
 
@@ -104,6 +154,7 @@ afterAll(async () => {
     await prisma.postMedia.deleteMany({ where: { post: { creator: { did } } } });
     await prisma.post.deleteMany({ where: { creator: { did } } });
     await prisma.audienceSpace.deleteMany({ where: { creator: { did } } });
+    await prisma.mediaAsset.deleteMany({ where: { creator: { did } } });
     await prisma.subscriptionTier.deleteMany({ where: { creator: { did } } });
     await prisma.creator.deleteMany({ where: { did } });
     await prisma.user.deleteMany({ where: { did } });
@@ -125,6 +176,7 @@ describe("AtprotoSpacesContentRepository", () => {
           spaceStore: new FakeSpaceStore(),
           managingApp: MANAGING_APP,
           isSpacesCreator: () => true,
+          readMediaBytes,
         }),
     ).toThrow(/gatedContentEnabled/);
   });
@@ -278,5 +330,183 @@ describe("AtprotoSpacesContentRepository", () => {
 
     expect(await prisma.post.count({ where: { creatorId: creator.id } })).toBe(0);
     expect(await prisma.contentKey.count({ where: { creatorId: creator.id } })).toBe(0);
+  });
+
+  describe("media", () => {
+    it("encrypts each attachment into the post's space and links it from the post record", async () => {
+      const creator = await makeCreator();
+      const pds = new FakePds();
+      const store = new FakeSpaceStore();
+      const repo = makeRepo(pds, store);
+      const plainA = new TextEncoder().encode("PNG-bytes-AAAA");
+      const plainB = new TextEncoder().encode("PNG-bytes-BBBB");
+      const a = await makeAsset(creator, plainA);
+      const b = await makeAsset(creator, plainB);
+
+      const post = await repo.createPost({
+        creatorId: creator.id,
+        visibility: "SUBSCRIBERS",
+        text: "with pics",
+        media: [
+          { mediaAssetId: b.id, sortOrder: 1 },
+          { mediaAssetId: a.id, sortOrder: 0 },
+        ],
+      });
+
+      expect(pds.publishCalls).toHaveLength(0);
+      expect(post.media.map((m) => m.mediaAssetId)).toEqual([a.id, b.id]);
+      const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId: creator.id } });
+      const row = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
+      const postRecord = store.records.get(row.sourceUri!)!;
+
+      for (const [asset, plain, index] of [[a, plainA, 0], [b, plainB, 1]] as const) {
+        const updated = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } });
+        expect(updated.encrypted).toBe(true);
+        expect(updated.sourceUri).toMatch(new RegExp(`/${NSID.media}/`));
+        expect((postRecord.media as Array<{ uri: string }>)[index]!.uri).toBe(updated.sourceUri);
+
+        const record = store.records.get(updated.sourceUri!)!;
+        expect(record.mimeType).toBe("image/png");
+        expect(record.size).toBe(plain.length);
+        const encryption = record.encryption as { algorithm: "AES-256-GCM"; keyRef: string; iv: string };
+        expect(encryption.keyRef).toBe(updated.sourceUri);
+
+        const ciphertext = store.blobs.get(updated.pdsBlobCid!)!;
+        expect(Buffer.from(ciphertext).includes(Buffer.from(plain))).toBe(false);
+        const key = await prisma.contentKey.findUniqueOrThrow({ where: { subjectUri: updated.sourceUri! } });
+        expect(key.subjectType).toBe("media");
+        expect(key.accessPolicyUri).toBe(space.spaceUri);
+        const decrypted = decryptBytes(
+          { algorithm: encryption.algorithm, iv: encryption.iv, ciphertext: Buffer.from(ciphertext).toString("base64") },
+          unwrapContentKey(key.wrappedKey, WRAP_SECRET),
+        );
+        expect(decrypted.equals(Buffer.from(plain))).toBe(true);
+      }
+    });
+
+    it("deleting the post removes its media records, keys and pointers", async () => {
+      const creator = await makeCreator();
+      const store = new FakeSpaceStore();
+      const repo = makeRepo(new FakePds(), store);
+      const asset = await makeAsset(creator, new Uint8Array([1, 2, 3]));
+      const post = await repo.createPost({
+        creatorId: creator.id,
+        visibility: "SUBSCRIBERS",
+        text: "x",
+        media: [{ mediaAssetId: asset.id, sortOrder: 0 }],
+      });
+
+      await repo.deletePost(post.id, creator.id);
+
+      expect(store.records.size).toBe(0);
+      const cleared = await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } });
+      expect(cleared).toMatchObject({ sourceUri: null, pdsBlobCid: null, encrypted: false });
+      expect(await prisma.contentKey.count({ where: { creatorId: creator.id } })).toBe(0);
+    });
+
+    it("reuses an asset already in the same space and keeps it while another post uses it", async () => {
+      const creator = await makeCreator();
+      const store = new FakeSpaceStore();
+      const repo = makeRepo(new FakePds(), store);
+      const asset = await makeAsset(creator, new Uint8Array([9, 9]));
+      const media = [{ mediaAssetId: asset.id, sortOrder: 0 }];
+      const first = await repo.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text: "1", media });
+      await repo.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text: "2", media });
+      expect(store.uploadCalls).toBe(1);
+      expect(mediaRecords(store)).toHaveLength(1);
+
+      await repo.deletePost(first.id, creator.id);
+      expect(mediaRecords(store)).toHaveLength(1);
+      expect((await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } })).encrypted).toBe(true);
+    });
+
+    it("refuses an asset already published for a different audience and leaves nothing behind", async () => {
+      const creator = await makeCreator();
+      const tier = await makeTier(creator, 0);
+      const store = new FakeSpaceStore();
+      const repo = makeRepo(new FakePds(), store);
+      const shared = await makeAsset(creator, new Uint8Array([1]));
+      const fresh = await makeAsset(creator, new Uint8Array([2]));
+      await repo.createPost({
+        creatorId: creator.id,
+        visibility: "SUBSCRIBERS",
+        text: "s",
+        media: [{ mediaAssetId: shared.id, sortOrder: 0 }],
+      });
+      const before = store.records.size;
+
+      await expect(
+        repo.createPost({
+          creatorId: creator.id,
+          visibility: "TIER",
+          minimumTierId: tier.id,
+          text: "t",
+          media: [
+            { mediaAssetId: fresh.id, sortOrder: 0 },
+            { mediaAssetId: shared.id, sortOrder: 1 },
+          ],
+        }),
+      ).rejects.toBeInstanceOf(PostMediaError);
+
+      expect(store.records.size).toBe(before);
+      expect((await prisma.mediaAsset.findUniqueOrThrow({ where: { id: fresh.id } })).sourceUri).toBeNull();
+    });
+
+    it("refuses media too large for the blob limit", async () => {
+      const creator = await makeCreator();
+      const repo = makeRepo(new FakePds(), new FakeSpaceStore());
+      const big = await makeAsset(creator, new Uint8Array([0]), { size: MAX_SPACE_MEDIA_PLAINTEXT_BYTES + 1 });
+      await expect(
+        repo.createPost({
+          creatorId: creator.id,
+          visibility: "SUBSCRIBERS",
+          text: "big",
+          media: [{ mediaAssetId: big.id, sortOrder: 0 }],
+        }),
+      ).rejects.toBeInstanceOf(PostMediaError);
+    });
+
+    it("rolls back media records when the post record write fails", async () => {
+      const creator = await makeCreator();
+      const store = new FakeSpaceStore();
+      store.failPutCollection = NSID.post;
+      const repo = makeRepo(new FakePds(), store);
+      const asset = await makeAsset(creator, new Uint8Array([4, 5]));
+
+      await expect(
+        repo.createPost({
+          creatorId: creator.id,
+          visibility: "SUBSCRIBERS",
+          text: "fail",
+          media: [{ mediaAssetId: asset.id, sortOrder: 0 }],
+        }),
+      ).rejects.toBeInstanceOf(AtRecordPublishError);
+
+      expect(store.records.size).toBe(0);
+      expect((await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } })).sourceUri).toBeNull();
+      expect(await prisma.contentKey.count({ where: { creatorId: creator.id } })).toBe(0);
+    });
+
+    it("editing a gated post rewrites its media with fresh keys", async () => {
+      const creator = await makeCreator();
+      const store = new FakeSpaceStore();
+      const repo = makeRepo(new FakePds(), store);
+      const asset = await makeAsset(creator, new Uint8Array([7, 7, 7]));
+      const post = await repo.createPost({
+        creatorId: creator.id,
+        visibility: "SUBSCRIBERS",
+        text: "v1",
+        media: [{ mediaAssetId: asset.id, sortOrder: 0 }],
+      });
+      const oldUri = (await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } })).sourceUri;
+
+      const updated = await repo.updatePost(post.id, creator.id, { text: "v2" });
+
+      const newUri = (await prisma.mediaAsset.findUniqueOrThrow({ where: { id: asset.id } })).sourceUri;
+      expect(newUri).not.toBe(oldUri);
+      expect(mediaRecords(store).map(([uri]) => uri)).toEqual([newUri]);
+      expect(updated.media.map((m) => m.mediaAssetId)).toEqual([asset.id]);
+      expect(await prisma.contentKey.count({ where: { subjectType: "media", creatorId: creator.id } })).toBe(1);
+    });
   });
 });

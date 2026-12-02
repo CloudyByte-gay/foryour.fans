@@ -18,6 +18,13 @@ export class FakeObjectStorage implements ObjectStorage {
   readonly uploadCalls: Array<{ key: string; contentType: string }> = [];
   readonly downloadCalls: Array<{ key: string }> = [];
   readonly deleteCalls: Array<{ key: string }> = [];
+  /** Bytes for `getObjectBytes`, seeded by tests (the fake never receives real uploads). */
+  readonly objects = new Map<string, Uint8Array>();
+
+  getObjectBytes({ key }: { key: string }): Promise<Uint8Array> {
+    const bytes = this.objects.get(key);
+    return bytes ? Promise.resolve(bytes) : Promise.reject(new Error(`No fake object ${key}`));
+  }
 
   createUploadUrl(params: { key: string; contentType: string }): Promise<{ uploadUrl: string; expiresAt: Date }> {
     this.uploadCalls.push(params);

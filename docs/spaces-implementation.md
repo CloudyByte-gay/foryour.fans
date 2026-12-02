@@ -224,9 +224,35 @@ an active subscriber reads the record through our `checkAccess` and decrypts
 it with the stored key, a non-subscriber is denied, nothing appears in the
 creator's public repo, and delete removes it from the space.
 
+### Media (step 03b)
+
+Attachments on a cohort creator's gated post go into the same space as the post:
+
+1. Read the asset's bytes from app object storage (`S3ObjectStorage.getObjectBytes`).
+2. Encrypt them with a fresh per-media AES-256-GCM key.
+3. Upload the ciphertext with `com.atproto.repo.uploadBlob`; spaces have no upload method of their own.
+4. `putRecord` a `fans.foryour.media` record into the space. It carries the blob, the plaintext MIME type and size, and `encryption.keyRef` = its own space URI.
+5. The post record lists the media URIs in `media` (an `at:space/...` URI passes the `at-uri` format).
+6. In the post's transaction, record the key as a `ContentKey` (`subjectType: "media"`, `postId` null, `accessPolicyUri` = the space) and set `MediaAsset.sourceUri`, `sourceCid`, `pdsBlobCid` and `encrypted`.
+
+**Blob privacy, from PDS 0.6.1 source and confirmed live:**
+- Public `com.atproto.sync.getBlob` serves a blob only when a public record references it (`record_blob`).
+- Space references are tracked in `space_record_blob` and served only by `com.atproto.space.getBlob`, after the access check.
+- The live test asserts all three outcomes: the public endpoint returns `BlobNotFound`, a subscriber can fetch and decrypt the blob, and a non-subscriber is denied.
+
+**Rules:**
+- An asset already in the *same* space (attached to another live post) is reused, not re-uploaded.
+- An asset already published for a *different* audience is refused (`PostMediaError`). Re-upload it for the new post.
+- Retracting a post (edit, visibility change, delete) removes its media records unless another live post still uses them, and clears their keys and pointers. An edit therefore re-encrypts media with fresh keys.
+- If the post record write fails, the media records this publish created are deleted.
+- Assets over 5 MB minus the 16-byte tag are refused. `fans.foryour.media.blob` has `maxSize: 5000000`, so video mostly won't fit until the Lexicon changes or media is chunked.
+- App object storage still holds the plaintext and still serves fans via signed URLs. Removing that copy is a migration decision, not part of this step.
+
+Evidence: 7 more unit tests (16 in `atprotoSpacesRepository.test.ts`) and one more live check (13/13 against PDS 0.6.1).
+
 ### Not done in step 03 yet
 
-- Media in spaces (next), then the sync worker that indexes space records.
+- The sync worker that indexes space records (next).
 - `rebuildFromPds` reads only the public repo, so it does not rebuild space posts.
 - The creator `space:` scope is only declared; a real creator session will get
   403 from the PDS until the re-consent flow (step 05) grants it. The live
