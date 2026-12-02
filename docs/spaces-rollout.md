@@ -1,12 +1,16 @@
 # Spaces rollout (step 06)
 
-**Status (2026-12-02): prepared, not executed.** The owner asked to start
-step 06. [The step 06 prompt](../prompts/spaces/06-rollout.md) allows
-production changes only with explicit authorization *and* a current production
-GO with every gate met. Production readiness is still **DEFER**
-([readiness report](./spaces-production-readiness.md)), so no production config
-was changed, no real account or content was touched and nothing was deleted.
-This file holds the evidence and the decisions a GO needs.
+**Status (2026-12-02): step 06 closed out as far as it can go without a
+production GO.** Every project-side item is built, tested and documented
+(06a–06f plus the key vault). Production is still **DEFER**. No production
+config was changed, no real account or content was touched, and nothing
+real was deleted. See [Close-out](#close-out) for what's done, what's
+blocked and on whom.
+
+The [step 06 prompt](../prompts/spaces/06-rollout.md) allows production
+changes only with explicit authorization *and* a current production GO with
+every gate met. This is a proof of concept with no real users, and the
+gates below are open.
 
 ## Upstream revalidation (2026-12-02)
 
@@ -55,21 +59,7 @@ Step 06 says not to invent these. Each is open.
 
 ## Readiness gaps at a glance
 
-From the readiness report. Production rollout needs 1–3 closed at minimum.
-
-| # | Gap | Status |
-|---|---|---|
-| 1 | Independent security review | Open |
-| 2 | Host adult-content policy, or self-host | Open |
-| 3 | Second reference PDS, then a third-party beta host | Open |
-| 4 | Push revocation for other apps (10-min credential bound) | Open |
-| 5 | `notifySpaceUpdate` sync freshness | Open (upstream #5491) |
-| 6 | Load measurements | **`checkAccess` measured (06e)**; mint latency on a real host and key grant open |
-| 7 | Video over 5 MB | Open; such items are held back and stay private |
-| 8 | Restore, rebuild-without-legacy and PDS-migration rehearsals | **Restore and rebuild done (06d)**; PDS migration open |
-| 9 | Spaces content coupled to the public-repo gated PoC | **Closed in code (06a)** |
-| 10 | Lifecycle: `SpaceDeleted`, policy drift, retirement | **Mostly closed in code (06c)**; retirement and alerting open |
-| 11 | Payments, payouts, age verification, KYC | Open (see above) |
+See [Gap status at close](#gap-status-at-close) below.
 
 ## Prepared in step 06
 
@@ -141,3 +131,49 @@ rollback.
 - Marking migration complete. That needs portable bodies and all media
   (including video over 5 MB), private views rebuilt without legacy sources,
   and proven recovery.
+
+## Close-out
+
+### Built in step 06 (all disabled unless `ATPROTO_SPACES_CONTENT_ENABLED`, which production refuses)
+
+| PR | What |
+|---|---|
+| #56 (06a) | Spaces content decoupled from the public-repo gated PoC (gap 9) |
+| #57 (06b) | Read-only rollout inventory; this record |
+| #59 (06c) | Space lifecycle: SpaceDeleted, SpaceNotFound, policy drift, orphans; `spaces:lifecycle` CLI |
+| #60 (06d) | Recovery rehearsals; `--restore-media` |
+| #61 (06e) | DID-document cache for `checkAccess` (a bug: every check went to PLC); `checkAccess` load |
+| #62–#64 | Creator key vault (option B): keys in the creator's own account; set-up, sync, restore, web card |
+| 06f | Health gauges and alerts; key-grant load; retirement (`migrate:spaces --retire`); large-media design; revocation and sync findings |
+
+### Gap status at close
+
+| # | Gap | Status | Blocked on |
+|---|---|---|---|
+| 1 | Independent security review | Open | **Owner**: commission or wait for upstream |
+| 2 | Host adult-content policy | Open | **Owner**: choose a host, or self-host |
+| 3 | Second PDS / third-party beta host | Open | **Owner**: host choice. A local second instance alone wouldn't satisfy it |
+| 4 | Push revocation | **Upstream-blocked** | atproto: managedspace has no revoke path for the managing app |
+| 5 | Sync freshness for other apps' writes | Low impact; upstream #5491 | atproto |
+| 6 | Load | `checkAccess` and key grants measured; mint latency on a real host open | A real host (gap 2/3) |
+| 7 | Video over 5 MB | Designed ([large media](./spaces-large-media.md)), not built | Owner: is video portability wanted? |
+| 8 | Recovery rehearsals | Restore and rebuild done; the vault closes the recovery-point gap; PDS-to-PDS move open | Gap 3 |
+| 9 | Config coupling | **Closed** (06a) | — |
+| 10 | Lifecycle | **Closed in code** (06c, 06f retirement + alerts) | — |
+| 11 | Payments, payouts, age verification, KYC | Open | **Owner**: vendors |
+
+### What a GO would still take, in order
+
+1. Close gaps 1, 2 and 11, and record the decision table above.
+2. Run `inventory:spaces` against production (read-only) and keep the output
+   here.
+3. One PR removing the production refusal of `ATPROTO_SPACES_ENABLED`,
+   linked to the GO.
+4. Canary per [the runbook](./spaces-canary-runbook.md), with the alerts
+   wired:
+   - consent;
+   - key vault set-up (recommended before the first space post);
+   - copy, verify, cutover;
+   - watch, then widen.
+5. After the agreed window, run `migrate:spaces --retire --retention-days N`
+   per creator (separately authorized).

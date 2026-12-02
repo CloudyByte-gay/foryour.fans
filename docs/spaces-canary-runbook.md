@@ -106,3 +106,17 @@ SELECT "creatorId", state, "cutoverAt", "lastError" FROM spaces_creator_migratio
   on the web at once (each request re-checks), and stops other apps at the
   next credential mint (≤ 10 min, no push revocation yet).
 - The open items in the readiness review re-checked.
+
+## Alerts for step 06f gauges
+
+`GET /metrics` exposes these when Spaces content is on. They are read from
+the database at scrape time, so the sync worker's findings show up on the
+API's endpoint. The thresholds are suggestions; the real ones are owner
+decisions (docs/spaces-rollout.md).
+
+| Alert | Expression | Why |
+|---|---|---|
+| Space gone or unreachable | `spaces_lifecycle_issues{issue=~"not-found\|deleted"} > 0` for 15m | A deletion needs operator confirmation on PDS 0.6.1 (`spaces:lifecycle --confirm-deleted`) |
+| Policy drift | `spaces_lifecycle_issues{issue=~"policy-.*"} > 0` | `checkAccess` may no longer be consulted. Talk to the creator, then `--restore-policy` |
+| Sync failing | `spaces_sync_failing > 0` for 30m | Reads still work from the body cache, but drift isn't followed |
+| Vault behind | `spaces_key_vault_pending > 0` for 1h | Keys not yet in creators' vaults widen the recovery point |

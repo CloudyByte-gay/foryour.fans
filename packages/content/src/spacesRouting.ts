@@ -4,7 +4,7 @@ import type { PrismaClient } from "@foryour-fans/database";
  * Where a creator's new gated posts go, from their persisted migration
  * state (step 04c), never from a flag alone:
  *
- * - `spaces`: cut over (SPACES_PRIMARY);
+ * - `spaces`: cut over (SPACES_PRIMARY), or retired after the rollback window;
  * - `private`: a migration is copying, verified, blocked, fenced or rolling
  *   back. New content stays in Postgres, where the journal sees it and the
  *   next copy pass picks it up;
@@ -21,7 +21,8 @@ export async function spacesRoutingFor(prisma: PrismaClient, creatorId: string):
     select: { state: true },
   });
   if (!migration) return "default";
-  return migration.state === "SPACES_PRIMARY" ? "spaces" : "private";
+  // RETIRED is a finished migration (step 06f): the creator stays on Spaces.
+  return migration.state === "SPACES_PRIMARY" || migration.state === "RETIRED" ? "spaces" : "private";
 }
 
 /**

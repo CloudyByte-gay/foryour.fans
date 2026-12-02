@@ -127,6 +127,18 @@ export interface CutoverReport {
   pass?: CreatorMigrationReport;
 }
 
+/** Step 06f retirement: drop the rollback snapshots once the rollback window has passed. */
+export interface RetireReport {
+  did: string;
+  outcome: "ready" | "retired" | "refused";
+  reason?: string;
+  /** Rollback snapshots (legacy plaintext bodies) that would be / were deleted. */
+  snapshots?: number;
+  journalEntries?: number;
+  /** Snapshotted posts not fully served from their space (IDs only). */
+  problems?: Array<{ postId: string; problem: string }>;
+}
+
 export interface RollbackReport {
   did: string;
   outcome: "ready" | "rolled-back" | "aborted" | "refused";
@@ -555,6 +567,60 @@ export class SpacesMigrator {
    * that was never a migration item (created after cutover) are deleted.
    * `dryRun` runs every check without fencing or writing.
    */
+  /**
+   * Step 06f: retirement (runbook step 8), the separately authorized cleanup.
+   * For a creator whose cutover is older than `retentionMs`, deletes the
+   * rollback snapshots (the legacy plaintext bodies cutover kept) and the
+   * change journal, and marks the migration RETIRED. Refuses unless every
+   * snapshotted post is still served from its space (no-longer-legacy row,
+   * key, body cache) and, by default, the creator's key vault holds every
+   * key: after this the space plus the keys are the only copy of a body.
+   * App object storage is untouched: it still serves media. Rollback is no
+   * longer offered afterwards. Without `dryRun: false`, changes nothing.
+   */
+  async retire(
+    did: string,
+    options: { retentionMs: number; dryRun?: boolean; requireKeyVault?: boolean },
+  ): Promise<RetireReport> {
+    const dryRun = options.dryRun ?? true;
+    const creator = await this.prisma.creator.findUnique({ where: { did } });
+    if (!creator) return { did, outcome: "refused", reason: "unknown-creator" };
+    const migration = await this.prisma.spacesCreatorMigration.findUnique({ where: { creatorId: creator.id } });
+    if (migration?.state !== "SPACES_PRIMARY") {
+      return { did, outcome: "refused", reason: `state-${(migration?.state ?? "LEGACY").toLowerCase()}` };
+    }
+    if (!migration.cutoverAt || this.now().getTime() - migration.cutoverAt.getTime() < options.retentionMs) {
+      return { did, outcome: "refused", reason: "inside-retention-window" };
+    }
+    if (options.requireKeyVault ?? true) {
+      if (!creator.keyVaultPublicKey) return { did, outcome: "refused", reason: "no-key-vault" };
+      const pending = await this.prisma.contentKey.count({
+        where: { creatorId: creator.id, NOT: { vaultRecipient: creator.keyVaultPublicKey } },
+      });
+      const unset = await this.prisma.contentKey.count({ where: { creatorId: creator.id, vaultRecipient: null } });
+      if (pending + unset > 0) return { did, outcome: "refused", reason: "key-vault-behind" };
+    }
+    const snapshots = await this.prisma.spacesMigrationSnapshot.findMany({ where: { migrationId: migration.id } });
+    const problems: NonNullable<RetireReport["problems"]> = [];
+    for (const s of snapshots) {
+      const post = await this.prisma.post.findUnique({ where: { id: s.postId }, include: { contentKey: true } });
+      if (!post || post.deletedAt) continue; // nothing left to serve
+      if (post.isAuthoritative || !post.accessPolicyUri?.startsWith("at:space/")) problems.push({ postId: post.id, problem: "not-in-space" });
+      else if (!post.contentKey) problems.push({ postId: post.id, problem: "no-key" });
+      else if (!post.spaceBodyCache) problems.push({ postId: post.id, problem: "no-body-cache" });
+    }
+    const journalEntries = await this.prisma.spacesMigrationJournal.count({ where: { creatorId: creator.id } });
+    if (problems.length > 0) return { did, outcome: "refused", reason: "posts-not-served-from-space", snapshots: snapshots.length, problems };
+    if (dryRun) return { did, outcome: "ready", snapshots: snapshots.length, journalEntries };
+    await this.prisma.$transaction([
+      this.prisma.spacesMigrationSnapshot.deleteMany({ where: { migrationId: migration.id } }),
+      this.prisma.spacesMigrationJournal.deleteMany({ where: { creatorId: creator.id } }),
+      this.prisma.spacesCreatorMigration.update({ where: { id: migration.id }, data: { state: "RETIRED", lastError: null } }),
+    ]);
+    this.log("info", "spaces migration retired", { did, snapshots: snapshots.length, journalEntries });
+    return { did, outcome: "retired", snapshots: snapshots.length, journalEntries };
+  }
+
   async rollback(did: string, options: { jobId: string; dryRun?: boolean }): Promise<RollbackReport> {
     const creator = await this.prisma.creator.findUnique({ where: { did } });
     if (!creator) return { did, outcome: "refused", reason: "unknown-creator" };

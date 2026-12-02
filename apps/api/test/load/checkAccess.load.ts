@@ -3,7 +3,8 @@ import { Secp256k1Keypair } from "@atproto/crypto";
 import { createServiceJwt } from "@atproto/xrpc-server";
 import { MANAGEDSPACE_CHECK_ACCESS_LXM } from "@foryour-fans/atproto";
 import rateLimit from "@fastify/rate-limit";
-import { registerAudienceSpace } from "@foryour-fans/subscriptions";
+import { generateContentKey, unwrapContentKey, wrapContentKey } from "@foryour-fans/media";
+import { KeyGrantService, registerAudienceSpace } from "@foryour-fans/subscriptions";
 import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { spacesRoutes } from "../../src/routes/spaces.js";
@@ -144,6 +145,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await prisma.contentKeyGrant.deleteMany({ where: { contentKey: { creatorId } } });
+  await prisma.contentKey.deleteMany({ where: { creatorId } });
   await prisma.subscription.deleteMany({ where: { creatorId } });
   await prisma.user.deleteMany({ where: { did: { in: fanDids } } });
   await prisma.audienceSpace.deleteMany({ where: { creatorId } });
@@ -185,5 +188,52 @@ describe(`checkAccess load (${SUBSCRIBERS} subscribers)`, () => {
     }
     console.table([{ case: "one IP, limit on", ...result }]);
     expect(result.statuses["429"]).toBeGreaterThanOrEqual(200);
+  });
+});
+
+describe(`key grant load (${SUBSCRIBERS} subscribers, step 06f)`, () => {
+  it("entitlement + key unwrap + grant record, at increasing concurrency", async () => {
+    const WRAP = "load-test-wrap-secret";
+    const subjectUri = `${spaceUri}/${creatorDid}/fans.foryour.post/3loadpost`;
+    await prisma.contentKey.create({
+      data: { creatorId, subjectUri, subjectType: "post", wrappedKey: wrapContentKey(generateContentKey(), WRAP), audience: "SUBSCRIBERS" },
+    });
+    const grants = new KeyGrantService(prisma, (w) => unwrapContentKey(w, WRAP));
+    const results = [];
+    for (const concurrency of [1, 16, 64]) {
+      const latencies: number[] = [];
+      let next = 0;
+      let denied = 0;
+      const started = performance.now();
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          for (;;) {
+            const i = next++;
+            if (i >= REQUESTS) return;
+            const t0 = performance.now();
+            try {
+              await grants.requestContentKeyGrant({ subscriberDid: fanDids[(i * 7919) % fanDids.length]!, subjectUri });
+            } catch {
+              denied++;
+            }
+            latencies.push(performance.now() - t0);
+          }
+        }),
+      );
+      const seconds = (performance.now() - started) / 1000;
+      latencies.sort((a, b) => a - b);
+      results.push({
+        case: "key grant (allow)",
+        concurrency,
+        requests: REQUESTS,
+        rps: Math.round(REQUESTS / seconds),
+        p50: +pct(latencies, 50).toFixed(1),
+        p95: +pct(latencies, 95).toFixed(1),
+        p99: +pct(latencies, 99).toFixed(1),
+        denied,
+      });
+    }
+    console.table(results);
+    expect(results.every((r) => r.denied === 0)).toBe(true);
   });
 });

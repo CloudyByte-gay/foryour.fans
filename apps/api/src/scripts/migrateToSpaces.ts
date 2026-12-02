@@ -14,6 +14,7 @@ import {
   SpacesMigrator,
   type CreatorMigrationReport,
   type CutoverReport,
+  type RetireReport,
   type RollbackReport,
 } from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
@@ -47,6 +48,12 @@ import { grantsCreatorSpaces } from "../routes/spacesCreator.js";
  *   ... --rollback [--execute]  back to the private legacy path; before
  *                               cutover, removes the staged copies (without
  *                               --execute: every check, no fence, no writes)
+ *   ... --retire --retention-days N [--execute]
+ *                               step 06f: after the rollback window, delete
+ *                               the rollback snapshots (legacy bodies) and
+ *                               mark the migration RETIRED. Needs the
+ *                               creator's key vault to be current. Rollback
+ *                               isn't offered afterwards.
  *
  * Creators must be named explicitly and be in the Spaces cohort
  * (ATPROTO_SPACES_CREATOR_DIDS) on a supported host. Refused unless
@@ -61,7 +68,8 @@ const log = pino({ level: env.NODE_ENV === "test" ? "silent" : env.LOG_LEVEL }, 
 interface Args {
   creators: string[];
   execute: boolean;
-  mode: "copy" | "cutover" | "rollback";
+  mode: "copy" | "cutover" | "rollback" | "retire";
+  retentionDays?: number;
   jobId?: string;
   retryFailed: boolean;
 }
@@ -72,15 +80,20 @@ function parseArgs(argv: string[]): Args {
     const a = argv[i];
     if (a === "--execute") args.execute = true;
     else if (a === "--retry-failed") args.retryFailed = true;
-    else if (a === "--cutover" || a === "--rollback") {
-      if (args.mode !== "copy") throw new Error("Choose one of --cutover and --rollback");
-      args.mode = a === "--cutover" ? "cutover" : "rollback";
+    else if (a === "--cutover" || a === "--rollback" || a === "--retire") {
+      if (args.mode !== "copy") throw new Error("Choose one of --cutover, --rollback and --retire");
+      args.mode = a === "--cutover" ? "cutover" : a === "--rollback" ? "rollback" : "retire";
     }
+    else if (a === "--retention-days") args.retentionDays = Number(argv[++i]);
     else if (a === "--creators") args.creators = (argv[++i] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--job") args.jobId = argv[++i];
     else throw new Error(`Unknown argument: ${a}`);
   }
   if (args.creators.length === 0) throw new Error("Name the creators to migrate: --creators did:plc:...,did:plc:...");
+  if (args.mode === "retire" && !(Number.isFinite(args.retentionDays) && args.retentionDays! >= 1)) {
+    // No default: the rollback window is an owner decision (docs/spaces-rollout.md).
+    throw new Error("--retire needs --retention-days N (at least 1), the agreed rollback window");
+  }
   const outside = args.creators.filter((d) => !env.ATPROTO_SPACES_CREATOR_DIDS.includes(d));
   if (outside.length > 0) throw new Error(`Not in ATPROTO_SPACES_CREATOR_DIDS: ${outside.join(", ")}`);
   return args;
@@ -156,6 +169,7 @@ const migrator = new SpacesMigrator(prisma, {
 });
 
 async function main(): Promise<number> {
+  if (args.mode === "retire") return retireMode();
   if (args.mode !== "copy") return switchMode(args.mode);
   if (!args.execute) {
     const reports = await migrator.plan(args.creators);
@@ -214,7 +228,17 @@ async function switchMode(mode: "cutover" | "rollback"): Promise<number> {
   return ok ? 0 : 2;
 }
 
-function print(output: { mode: string; jobId?: string; reports: Array<CreatorMigrationReport | CutoverReport | RollbackReport> }): void {
+/** Step 06f retirement, creator by creator; a dry run unless --execute. */
+async function retireMode(): Promise<number> {
+  const dryRun = !args.execute;
+  const retentionMs = args.retentionDays! * 24 * 60 * 60 * 1000;
+  const reports: RetireReport[] = [];
+  for (const did of args.creators) reports.push(await migrator.retire(did, { retentionMs, dryRun }));
+  print({ mode: dryRun ? "retire-dry-run" : "retire", reports });
+  return reports.every((r) => r.outcome === (dryRun ? "ready" : "retired")) ? 0 : 2;
+}
+
+function print(output: { mode: string; jobId?: string; reports: Array<CreatorMigrationReport | CutoverReport | RollbackReport | RetireReport> }): void {
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
 }
 
