@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { KeyVaultPanel } from "@/components/creator/KeyVaultPanel";
 import { PrivateStoragePanel } from "@/components/creator/PrivateStoragePanel";
 import { fetchApi } from "@/lib/serverApi";
 import type { CreatorSpacesStatus } from "@/lib/spaces";
@@ -44,6 +45,7 @@ export default async function CreatorSettingsPage() {
       <h1 className="font-display text-2xl font-bold tracking-tight">Creator settings</h1>
       <CreatorSettingsPanel creator={creator} />
       {spaces && <PrivateStoragePanel status={spaces} returnTo="/creator/settings" />}
+      {spaces?.available && spaces.permission === "granted" && spaces.keyVault && <KeyVaultPanel vault={spaces.keyVault} />}
     </div>
   );
 }
