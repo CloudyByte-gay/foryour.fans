@@ -218,7 +218,10 @@ whose PDS host is in `ATPROTO_SPACES_SUPPORTED_HOSTS`:
    `ContentKey.accessPolicyUri` hold the space URI, so the key-grant response
    tells a fan's client which space to open.
 
-Creators outside the cohort keep the existing public-repo gated path. Edits
+Creators not routed to a space (outside the cohort, on an unprobed host, or
+with a migration in progress or rolled back; see step 04c) keep their gated
+posts private in Postgres. Until step 04c they took the public-repo gated
+path instead, which published ciphertext to the public network. Edits
 retract the old space record and write a new one with a fresh key; moving to
 PUBLIC retracts it from the space; deleting retracts it.
 

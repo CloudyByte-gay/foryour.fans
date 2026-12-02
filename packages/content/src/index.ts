@@ -45,3 +45,6 @@ export type { AudienceSpaceSyncerDeps, SpaceSyncResult } from "./spaceSync.js";
 export { ensureAudienceSpace } from "./audienceSpaces.js";
 export { SpacesMigrator } from "./spacesMigration.js";
 export type { CreatorMigrationReport, MigrationCrypto, PostClass, SpacesMigratorDeps } from "./spacesMigration.js";
+export { isSpacesMigrationFenceError, spacesRoutingFor } from "./spacesRouting.js";
+export type { SpacesRouting } from "./spacesRouting.js";
+export type { CutoverReport, RollbackReport } from "./spacesMigration.js";

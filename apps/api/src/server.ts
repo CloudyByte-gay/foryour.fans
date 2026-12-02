@@ -21,6 +21,7 @@ import {
 import { createPrismaSessionStore, createRedisStateStore } from "@foryour-fans/auth";
 import {
   AtprotoSpacesContentRepository,
+  spacesRoutingFor,
   CreatorOwnedContentRepository,
   LikeService,
   PrivateContentRepository,
@@ -153,10 +154,14 @@ const contentRepository: ContentRepository = env.ATPROTO_SPACES_CONTENT_ENABLED
       ...creatorOwnedDeps,
       spaceStore: createLexAudienceSpaceStore((did) => oauthClient.restore(did)),
       managingApp: env.ATPROTO_SPACES_MANAGING_APP!,
-      isSpacesCreator: ({ did, pdsUrl }) =>
+      // Cohort and probed host, then the creator's persisted migration
+      // state (step 04c): a migration in progress or rolled back keeps new
+      // gated posts private until cutover.
+      isSpacesCreator: async ({ id, did, pdsUrl }) =>
         spacesCreatorDids.has(did) &&
         pdsUrl !== null &&
-        isSupportedSpacesHost(pdsUrl, env.ATPROTO_SPACES_SUPPORTED_HOSTS),
+        isSupportedSpacesHost(pdsUrl, env.ATPROTO_SPACES_SUPPORTED_HOSTS) &&
+        (await spacesRoutingFor(prisma, id)) !== "private",
       // objectStorage is declared below; only called at request time.
       readMediaBytes: (key) => objectStorage.getObjectBytes({ key }),
     })

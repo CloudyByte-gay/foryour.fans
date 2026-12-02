@@ -43,6 +43,7 @@ import {
   LikeService,
   PrivateContentRepository,
   SpacesMigrator,
+  spacesRoutingFor,
 } from "@foryour-fans/content";
 import { atLexicons } from "@foryour-fans/lexicons";
 import {
@@ -84,6 +85,9 @@ let creatorDid: string;
 let fanDid: string;
 let otherFanDid: string;
 let creatorSession: PasswordSession;
+const LIVE_WRAP_SECRET = "live-wrap-secret";
+/** App object storage, shared by every block (one deployment). */
+const liveStorage = new FakeObjectStorage();
 let fanSession: PasswordSession;
 let otherFanSession: PasswordSession;
 let spaceUri: string;
@@ -322,12 +326,12 @@ describe("Spaces live: real PDS 0.6.1 ↔ our checkAccess", () => {
 });
 
 describe("Spaces live: AtprotoSpacesContentRepository through the real space store", () => {
-  const WRAP_SECRET = "live-wrap-secret";
+  const WRAP_SECRET = LIVE_WRAP_SECRET;
   let repo: AtprotoSpacesContentRepository;
   let creatorId: string;
   let postId: string;
 
-  const storage = new FakeObjectStorage();
+  const storage = liveStorage;
 
   async function fanReader(session: PasswordSession) {
     const space = await prisma.audienceSpace.findFirstOrThrow({ where: { creatorId, status: "ACTIVE", audience: "SUBSCRIBERS" } });
@@ -506,8 +510,10 @@ describe("Spaces live: AtprotoSpacesContentRepository through the real space sto
 });
 
 describe("Spaces live: step 04b migration of legacy gated content", () => {
-  const WRAP_SECRET = "live-migration-wrap-secret";
-  const storage = new FakeObjectStorage();
+  // One deployment: the same wrap secret and object storage as the step 03
+  // block, whose space posts a rollback brings back too.
+  const WRAP_SECRET = LIVE_WRAP_SECRET;
+  const storage = liveStorage;
   let creatorId: string;
   let migrator: SpacesMigrator;
   let jobs = 0;
@@ -665,5 +671,65 @@ describe("Spaces live: step 04b migration of legacy gated content", () => {
     const pass = await run();
     expect(pass.removed).toBe(1);
     expect(await item(p.id)).toMatchObject({ state: "REMOVED", attempts: 0 });
+  });
+
+  it("cuts over: rows point at the verified copies, and the key decrypts what a fan's client syncs", async () => {
+    const p = await legacyPost("cut over body");
+    expect(await run()).toMatchObject({ state: "VERIFIED" });
+    expect(await migrator.cutover(creatorDid, { jobId: "00000000-0000-4000-8000-00000000c001", dryRun: true })).toMatchObject({ outcome: "ready" });
+    const report = await migrator.cutover(creatorDid, { jobId: "00000000-0000-4000-8000-00000000c002" });
+    expect(report.outcome).toBe("cut-over");
+
+    const row = await prisma.post.findUniqueOrThrow({ where: { id: p.id }, include: { contentKey: true } });
+    expect(row).toMatchObject({ text: "", isAuthoritative: false });
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { spaceUri: row.accessPolicyUri! } });
+    const reader = SpaceReader.openSpace(atLexicons.fans.foryour.audience, SpaceRef.parse(space.spaceUri), {
+      didResolver: createDidResolver({ plcDirectoryUrl: net.plc.url }),
+      delegationTokenProvider: delegationTokenProviderFor(fanSession),
+      clientAttestationProvider: clientAttestationProviderFor(clientId, attestationSigner),
+    });
+    let body: { algorithm: string; iv: string; ciphertext: string } | undefined;
+    for await (const r of reader.allRecords()) {
+      if (r.cid.toString() === row.sourceCid) body = (r.record as { encryptedBody: typeof body }).encryptedBody;
+    }
+    expect(decryptText(body as Parameters<typeof decryptText>[0], unwrapContentKey(row.contentKey!.wrappedKey, WRAP_SECRET))).toBe("cut over body");
+    expect(await prisma.spacesCreatorMigration.findUniqueOrThrow({ where: { creatorId } })).toMatchObject({ state: "SPACES_PRIMARY" });
+  });
+
+  it("rolls back after cutover, including a post written into the space after cutover, then re-verifies", async () => {
+    const repo = new AtprotoSpacesContentRepository(prisma, {
+      publishAtRecord: fakePublishAtRecord().publish,
+      deleteAtRecord: fakeDeleteAtRecord().del,
+      readAtRecord: fakeReadAtRecord,
+      listAtRecords: async () => ({ records: [] }),
+      crypto: { generateContentKey, encryptText, encryptBytes, wrapKey: (key) => wrapContentKey(key, WRAP_SECRET) },
+      config: { sourceApp: "foryour.fans", gatedContentEnabled: true },
+      spaceStore: createLexAudienceSpaceStore(asCreator),
+      managingApp,
+      isSpacesCreator: async (c) => (await spacesRoutingFor(prisma, c.id)) !== "private",
+      readMediaBytes: (key) => storage.getObjectBytes({ key }),
+    });
+    const fresh = await repo.createPost({ creatorId, visibility: "SUBSCRIBERS", text: "written after cutover" });
+    const freshRow = await prisma.post.findUniqueOrThrow({ where: { id: fresh.id } });
+    expect(freshRow.accessPolicyUri).toMatch(/^at:space\//);
+
+    const dry = await migrator.rollback(creatorDid, { jobId: "00000000-0000-4000-8000-00000000a001", dryRun: true });
+    expect(dry).toMatchObject({ outcome: "ready" });
+    const report = await migrator.rollback(creatorDid, { jobId: "00000000-0000-4000-8000-00000000a002" });
+    expect(report.reason).toBeUndefined();
+    expect(report).toMatchObject({ outcome: "rolled-back", orphansLeft: 0 });
+    expect(report.postsRestored).toBeGreaterThanOrEqual(2);
+
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: fresh.id } })).toMatchObject({
+      text: "written after cutover",
+      isAuthoritative: true,
+      sourceUri: null,
+    });
+    const space = await prisma.audienceSpace.findFirstOrThrow({ where: { spaceUri: freshRow.accessPolicyUri! } });
+    expect((await snapshot(space.spaceUri)).map((r) => r.cid.toString())).not.toContain(freshRow.sourceCid);
+    expect(await spacesRoutingFor(prisma, creatorId)).toBe("private");
+
+    // The copy job picks the creator up again from the restored legacy rows.
+    expect(await run()).toMatchObject({ state: "VERIFIED", unexpectedRecords: 0 });
   });
 });

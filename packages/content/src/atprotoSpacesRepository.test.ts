@@ -202,22 +202,24 @@ describe("AtprotoSpacesContentRepository", () => {
     );
   });
 
-  it("a creator outside the cohort keeps the public-repo gated path", async () => {
+  it("a creator not routed to a space keeps gated posts private in Postgres, never in the public repo", async () => {
     const creator = await makeCreator();
     const pds = new FakePds();
     const store = new FakeSpaceStore();
     const repo = makeRepo(pds, store, () => false);
 
-    const post = await repo.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text: "old path" });
+    const post = await repo.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text: "stays private" });
 
     expect(store.createCalls).toBe(0);
-    expect(pds.publishCalls.map((c) => c.collection).sort()).toEqual([NSID.accessPolicy, NSID.post].sort());
+    expect(pds.publishCalls).toHaveLength(0);
     const row = await prisma.post.findUniqueOrThrow({ where: { id: post.id } });
-    expect(row.sourceUri).toMatch(new RegExp(`^at://${creator.did}/${NSID.post}/`));
+    expect(row).toMatchObject({ text: "stays private", isAuthoritative: true, sourceUri: null, accessPolicyUri: null });
+    expect(await prisma.contentKey.count({ where: { postId: post.id } })).toBe(0);
 
-    // And retracting it still goes through the public repo.
-    await repo.deletePost(post.id, creator.id);
-    expect(pds.all(creator.did)).toHaveLength(0);
+    // Edits stay private too.
+    await repo.updatePost(post.id, creator.id, { text: "still private" });
+    expect(await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).toMatchObject({ text: "still private", isAuthoritative: true });
+    expect(pds.publishCalls).toHaveLength(0);
   });
 
   it("does not create a space for a public post", async () => {

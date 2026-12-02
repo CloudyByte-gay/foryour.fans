@@ -1,4 +1,4 @@
-import type { AudienceSpace, Post, Prisma, PrismaClient } from "@foryour-fans/database";
+import type { AudienceSpace, Creator, Post, Prisma, PrismaClient } from "@foryour-fans/database";
 import { NSID } from "@foryour-fans/lexicons";
 import {
   AtRecordDeleteError,
@@ -21,10 +21,12 @@ export interface AtprotoSpacesContentRepositoryDeps extends CreatorOwnedContentR
   /** `did#serviceId` written into each new space's managedspace policy (ATPROTO_SPACES_MANAGING_APP). */
   managingApp: string;
   /**
-   * Whether this creator's gated posts go to a space (the opt-in cohort on a
-   * probed PDS host). False → the inherited public-repo gated path.
+   * Whether this creator's gated posts go to a space: the opt-in cohort on a
+   * probed PDS host, and not held back by a migration in progress or rolled
+   * back (see `spacesRoutingFor`). False → the creator's gated posts stay
+   * private in Postgres. They never take the public-repo gated path.
    */
-  isSpacesCreator: (creator: { did: string; pdsUrl: string | null }) => boolean;
+  isSpacesCreator: (creator: { id: string; did: string; pdsUrl: string | null }) => boolean | Promise<boolean>;
   /** Reads an asset's plaintext bytes from app object storage (S3ObjectStorage.getObjectBytes). */
   readMediaBytes: (storageKey: string) => Promise<Uint8Array>;
 }
@@ -106,8 +108,10 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
     createdAt: Date,
   ): Promise<GatedPublishResult> {
     const creator = await this.prisma.creator.findUniqueOrThrow({ where: { id: input.creatorId } });
-    if (!this.isSpacesCreator(creator)) {
-      return super.publishGatedPost(did, input, createdAt);
+    if (!(await this.isSpacesCreator(creator))) {
+      // createPost/updatePost route non-space creators to the private path
+      // first; reaching here means the routing changed under us.
+      throw new AtRecordPublishError("This creator's gated posts are not routed to a space.", undefined);
     }
     const crypto = this.crypto!;
     const space = await ensureAudienceSpace(this.prisma, this.spaceStore, this.managingApp, {
@@ -267,6 +271,10 @@ export class AtprotoSpacesContentRepository extends CreatorOwnedContentRepositor
           console.error(`[spaces] orphaned media record ${m.uri}; rollback delete failed`, error);
         });
     }
+  }
+
+  protected override async gatedPostsStayPrivate(creator: Creator): Promise<boolean> {
+    return (await super.gatedPostsStayPrivate(creator)) || !(await this.isSpacesCreator(creator));
   }
 
   protected override async retractPdsRecords(did: string, post: Post): Promise<void> {
