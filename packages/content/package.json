@@ -13,13 +13,13 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@foryour-fans/media": "workspace:*",
     "typescript": "^5.6.3",
     "vitest": "2.1.9"
   },
   "dependencies": {
     "@foryour-fans/atproto": "workspace:*",
     "@foryour-fans/database": "workspace:*",
-    "@foryour-fans/lexicons": "workspace:*"
+    "@foryour-fans/lexicons": "workspace:*",
+    "@foryour-fans/media": "workspace:*"
   }
 }
