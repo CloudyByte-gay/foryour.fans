@@ -52,12 +52,12 @@ in this documentation review. All draft details below require revalidation.
 |---|---|
 | `packages/content/src/repository.ts` | Private content is Postgres-authoritative; public posts get AT records. Route backend selection through `ContentRepository` |
 | `creatorOwnedRepository.ts` | Flag-gated public dual-publishing and encrypted gated public-repo PoC. Reuse suitable helpers, never its gated public writes |
-| `atprotoSpacesRepository.ts` | All methods throw; not wired. This is not a functioning adapter |
+| `atprotoSpacesRepository.ts` | All methods throw; not wired. Storage is step 03 |
 | `packages/media`, API `routes/media.ts` | S3 assets and attachment-aware checks; need permissioned originals, derivatives and delivery |
-| `packages/subscriptions/src/entitlements.ts`, `keyGrants.ts`, API `checkPostAccess` | Existing policy boundaries to consolidate before credential delegation |
+| `packages/subscriptions/src/entitlements.ts`, `keyGrants.ts`, API `checkPostAccess` | Consolidated in step 02 on `evaluateEntitlement`, which also backs `checkAccess` |
 | `packages/media/src/encryption.ts`, `ContentKey`/`ContentKeyGrant` | AES-256-GCM and envelope-wrapped keys; useful foundation, not portable key recovery by themselves |
 | `packages/discovery`, API `ingest.ts` | Public Jetstream indexes; keep separate from private sync and private search |
-| API `server.ts`, `config/env.ts` | No parsed/wired `ATPROTO_SPACES_ENABLED`; add actual disabled-by-default config in future work |
+| API `server.ts`, `config/env.ts`, `routes/spaces.ts` | `ATPROTO_SPACES_ENABLED` (default off, refused in production) gates the step 02 `checkAccess` endpoint; see [implementation notes](./spaces-implementation.md) |
 
 Inspect deployed flags and actual data before migrating; local overrides and
 defaults do not establish the live storage state.

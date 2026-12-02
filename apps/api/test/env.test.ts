@@ -120,3 +120,50 @@ describe("loadEnv ADMIN_DIDS", () => {
     expect(loadEnv({ ...REQUIRED, ADMIN_DIDS: "" }).ADMIN_DIDS).toEqual([]);
   });
 });
+
+describe("loadEnv atproto Spaces flags", () => {
+  it("is off by default with empty lists", () => {
+    const env = loadEnv({ ...REQUIRED });
+    expect(env.ATPROTO_SPACES_ENABLED).toBe(false);
+    expect(env.ATPROTO_SPACES_MANAGING_APP).toBeUndefined();
+    expect(env.ATPROTO_SPACES_ALLOWED_CLIENT_IDS).toEqual([]);
+    expect(env.ATPROTO_SPACES_SUPPORTED_HOSTS).toEqual([]);
+    expect(env.ATPROTO_SPACES_CREATOR_DIDS).toEqual([]);
+  });
+
+  it('treats "false" as off', () => {
+    expect(loadEnv({ ...REQUIRED, ATPROTO_SPACES_ENABLED: "false" }).ATPROTO_SPACES_ENABLED).toBe(false);
+  });
+
+  it("parses the comma lists", () => {
+    const env = loadEnv({
+      ...REQUIRED,
+      ATPROTO_SPACES_ENABLED: "true",
+      ATPROTO_SPACES_MANAGING_APP: "did:web:foryour.fans#foryour_fans_spaces",
+      ATPROTO_SPACES_SUPPORTED_HOSTS: " pds.a.example , pds.b.example ",
+      ATPROTO_SPACES_CREATOR_DIDS: "did:plc:aaa,did:plc:bbb",
+    });
+    expect(env.ATPROTO_SPACES_SUPPORTED_HOSTS).toEqual(["pds.a.example", "pds.b.example"]);
+    expect(env.ATPROTO_SPACES_CREATOR_DIDS).toEqual(["did:plc:aaa", "did:plc:bbb"]);
+  });
+
+  it("requires a did#serviceId managing app when enabled", () => {
+    expect(() => loadEnv({ ...REQUIRED, ATPROTO_SPACES_ENABLED: "true" })).toThrow(/ATPROTO_SPACES_MANAGING_APP/);
+    expect(() =>
+      loadEnv({ ...REQUIRED, ATPROTO_SPACES_ENABLED: "true", ATPROTO_SPACES_MANAGING_APP: "did:web:foryour.fans" }),
+    ).toThrow(/did#serviceId/);
+  });
+
+  it("refuses to enable Spaces in production", () => {
+    expect(() =>
+      loadEnv({
+        ...REQUIRED,
+        NODE_ENV: "production",
+        ATPROTO_OAUTH_MODE: "hosted",
+        ATPROTO_OAUTH_PRIVATE_KEY: "x",
+        ATPROTO_SPACES_ENABLED: "true",
+        ATPROTO_SPACES_MANAGING_APP: "did:web:foryour.fans#foryour_fans_spaces",
+      }),
+    ).toThrow(/ATPROTO_SPACES_ENABLED must never be true with NODE_ENV=production/);
+  });
+});

@@ -1,6 +1,8 @@
 import "dotenv/config";
 import {
   createOAuthClient,
+  createSigningKeyResolver,
+  creatorSpacesScope,
   deleteRecord,
   fetchProfile,
   getRecord,
@@ -44,6 +46,9 @@ const oauthClient = await createOAuthClient({
     publicUrl: env.PUBLIC_URL,
     mode: env.ATPROTO_OAUTH_MODE,
     privateKeyPem: env.ATPROTO_OAUTH_PRIVATE_KEY,
+    // Spaces step 02: declare (not request) the creator `space:` scope so a
+    // creator re-consent can ask for it. Off → metadata unchanged.
+    additionalScopes: env.ATPROTO_SPACES_ENABLED ? [creatorSpacesScope()] : [],
   },
   stateStore: createRedisStateStore(redis),
   sessionStore: createPrismaSessionStore(prisma),
@@ -100,8 +105,10 @@ const classifier = new PassthroughContentClassifier();
 // posts dual-publish to the creator's own PDS and Postgres is a rebuildable
 // cache. Gated content only leaves Postgres when
 // CREATOR_OWNED_GATED_CONTENT_ENABLED is also set (see docs/creator-owned-pds.md
-// for why that stays off by default). AtprotoSpacesContentRepository is
-// still defined but never wired, gated behind ATPROTO_SPACES_ENABLED.
+// for why that stays off by default). ATPROTO_SPACES_ENABLED does not change
+// this selection: Spaces step 02 adds only the managing-app access endpoint
+// (routes/spaces.ts). AtprotoSpacesContentRepository stays an unwired stub
+// until step 03 (docs/spaces-implementation.md).
 const gatedEnabled = env.CREATOR_OWNED_GATED_CONTENT_ENABLED;
 const contentCrypto = gatedEnabled
   ? {
@@ -188,6 +195,7 @@ const app = buildApp({
   mediaProcessor,
   keyGrantService,
   classifier,
+  resolveSpaceSigningKey: env.ATPROTO_SPACES_ENABLED ? createSigningKeyResolver() : undefined,
 });
 
 async function start(): Promise<void> {

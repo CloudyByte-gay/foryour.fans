@@ -55,6 +55,7 @@ export async function cleanupUser(did: string): Promise<void> {
   }
   if (creator) {
     await prisma.contentKey.deleteMany({ where: { creatorId: creator.id } });
+    await prisma.audienceSpace.deleteMany({ where: { creatorId: creator.id } });
   }
   if (subscriptionFilters.length > 0) {
     await prisma.subscription.deleteMany({ where: { OR: subscriptionFilters } });

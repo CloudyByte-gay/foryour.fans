@@ -2,7 +2,14 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
-import type { AtprotoProfile, DeleteAtRecord, OAuthClientLike, PublishAtRecord } from "@foryour-fans/atproto";
+import {
+  oauthClientMetadataUrl,
+  type AtprotoProfile,
+  type DeleteAtRecord,
+  type OAuthClientLike,
+  type PublishAtRecord,
+  type SigningKeyResolver,
+} from "@foryour-fans/atproto";
 import { LikeService, type ContentRepository } from "@foryour-fans/content";
 import type { PrismaClient } from "@foryour-fans/database";
 import type { MediaProcessor, ObjectStorage } from "@foryour-fans/media";
@@ -35,6 +42,7 @@ import { postsRoutes } from "./routes/posts.js";
 import { readyRoutes } from "./routes/ready.js";
 import type { ReadinessCheck } from "./routes/ready.js";
 import { reportsRoutes } from "./routes/reports.js";
+import { spacesRoutes } from "./routes/spaces.js";
 import { subscriptionsRoutes } from "./routes/subscriptions.js";
 import { tiersRoutes } from "./routes/tiers.js";
 import { verificationRoutes } from "./routes/verification.js";
@@ -78,6 +86,12 @@ export interface BuildAppOptions {
   classifier: ContentClassifier;
   /** Phase 15 — see errorReporting.ts. Defaults to a real, logging-based reporter if omitted. */
   errorReporter?: ErrorReporter;
+  /**
+   * atproto Spaces step 02: resolves a space authority's signing key for
+   * `checkAccess` service auth. Required only when ATPROTO_SPACES_ENABLED;
+   * server.ts passes packages/atproto's `createSigningKeyResolver()`, tests a fake.
+   */
+  resolveSpaceSigningKey?: SigningKeyResolver;
 }
 
 export function buildApp({
@@ -99,6 +113,7 @@ export function buildApp({
   keyGrantService,
   classifier,
   errorReporter,
+  resolveSpaceSigningKey,
 }: BuildAppOptions): FastifyInstance {
   // Fall back to a Postgres-only LikeService (Phase 12 behavior) when a caller
   // — an infra-only test — didn't supply one. server.ts always passes a real
@@ -220,6 +235,27 @@ export function buildApp({
     // can still shut the forgeable route with ALLOW_FAKE_WEBHOOKS=false.
     fakeWebhooksAllowed: env.NODE_ENV !== "production" && env.ALLOW_FAKE_WEBHOOKS,
   });
+
+  // atproto Spaces step 02 — the managing-app endpoint a creator's PDS calls.
+  // Nothing is registered unless ATPROTO_SPACES_ENABLED (default off, and
+  // refused in production by config/env.ts), so the disabled app is exactly
+  // the pre-Spaces app. Outside the session scope: the caller is a PDS using
+  // service auth, not a browser.
+  if (env.ATPROTO_SPACES_ENABLED) {
+    if (!resolveSpaceSigningKey || !env.ATPROTO_SPACES_MANAGING_APP) {
+      throw new Error("ATPROTO_SPACES_ENABLED needs ATPROTO_SPACES_MANAGING_APP and a resolveSpaceSigningKey.");
+    }
+    app.register(spacesRoutes, {
+      prisma,
+      redis,
+      managingApp: env.ATPROTO_SPACES_MANAGING_APP,
+      allowedClientIds: env.ATPROTO_SPACES_ALLOWED_CLIENT_IDS.length
+        ? env.ATPROTO_SPACES_ALLOWED_CLIENT_IDS
+        : [oauthClientMetadataUrl(env.PUBLIC_URL)],
+      creatorCohort: env.ATPROTO_SPACES_CREATOR_DIDS,
+      resolveSigningKey: resolveSpaceSigningKey,
+    });
+  }
 
   // Public and never personalized — no reason to pay for a Redis session
   // lookup on every /discover or /search request, so this stays outside

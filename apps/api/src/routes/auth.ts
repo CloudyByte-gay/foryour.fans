@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { AtprotoProfile, OAuthClientLike } from "@foryour-fans/atproto";
+import { BASE_OAUTH_SCOPE, type AtprotoProfile, type OAuthClientLike } from "@foryour-fans/atproto";
 import type { OAuthSession } from "@atproto/oauth-client-node";
 import {
   CSRF_COOKIE_NAME,
@@ -89,7 +89,7 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
       const state = randomBytes(16).toString("hex");
 
       try {
-        const url = await oauthClient.authorize(parsed.data.handle, { state });
+        const url = await oauthClient.authorize(parsed.data.handle, { state, scope: BASE_OAUTH_SCOPE });
         reply.setCookie(OAUTH_COOKIE, state, {
           httpOnly: true, secure: isProduction, sameSite: "lax", path: "/", maxAge: 600,
         });
