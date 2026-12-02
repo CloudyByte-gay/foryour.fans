@@ -343,8 +343,12 @@ record. Fixed in 05d.
      not p99 ≤ 60 s: push revocation is not built.
   5. **Sync freshness for other apps' writes** is minutes, not p95 ≤ 30 s:
      `notifySpaceUpdate` is not registered.
-  6. **No load measurements** of `checkAccess`, credential minting or the read
-     path at projected subscriber counts.
+  6. **Load:** `checkAccess` measured in step 06e ([load report](./spaces-load.md)):
+     about 800 checks/s per API process, p50 3.3 ms single-request, flat
+     from 10k to 50k subscribers. Fixed: DID documents are now cached, where
+     before every check went to PLC. Open: credential mint latency on a real
+     host, key-grant load, and the per-IP limit (6000/min per PDS) as a
+     threshold decision.
   7. **Video over 5 MB** can't go into a space.
   8. **Rehearsals:** backup restore with keys, and rebuild without legacy
      bodies or S3, are done (step 06d,

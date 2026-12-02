@@ -45,7 +45,7 @@ Step 06 says not to invent these. Each is open.
 | Recovery owner (rollback, key escrow access) | _open_ |
 | Initial cohort (DIDs, with written creator opt-in) | _open_ |
 | PDS host(s) and their adult-content policy, or self-host decision | _open_ (readiness gap 2) |
-| Load thresholds (`checkAccess`, credential mints, read path) | _open_ (no measurements yet, gap 6) |
+| Load thresholds (`checkAccess`, credential mints, read path) | _open_. Measured: about 800 checks/s per process; the per-IP limit is 6000/min per PDS ([load report](./spaces-load.md)) |
 | Alert thresholds | _open_ |
 | Stop thresholds (halt expansion, start rollback) | _open_ |
 | Soak duration and widening criteria | _open_ |
@@ -64,7 +64,7 @@ From the readiness report. Production rollout needs 1–3 closed at minimum.
 | 3 | Second reference PDS, then a third-party beta host | Open |
 | 4 | Push revocation for other apps (10-min credential bound) | Open |
 | 5 | `notifySpaceUpdate` sync freshness | Open (upstream #5491) |
-| 6 | Load measurements | Open |
+| 6 | Load measurements | **`checkAccess` measured (06e)**; mint latency on a real host and key grant open |
 | 7 | Video over 5 MB | Open; such items are held back and stay private |
 | 8 | Restore, rebuild-without-legacy and PDS-migration rehearsals | **Restore and rebuild done (06d)**; PDS migration open |
 | 9 | Spaces content coupled to the public-repo gated PoC | **Closed in code (06a)** |

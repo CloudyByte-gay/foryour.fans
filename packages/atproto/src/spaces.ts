@@ -1,4 +1,4 @@
-import { IdResolver } from "@atproto/identity";
+import { IdResolver, MemoryCache } from "@atproto/identity";
 import { SpacePermission } from "@atproto/oauth-scopes";
 import { SpaceRef, isValidDid } from "@atproto/syntax";
 import { verifyJwt } from "@atproto/xrpc-server";
@@ -179,8 +179,16 @@ function unverifiedIssuer(jwt: string): string | null {
  * DID document, via @atproto/identity (cached). Only ever called for DIDs
  * that passed `isKnownAuthority`.
  */
-export function createSigningKeyResolver(options: { plcUrl?: string; timeoutMs?: number } = {}): SigningKeyResolver {
-  const resolver = new IdResolver({ plcUrl: options.plcUrl, timeout: options.timeoutMs ?? 3000 });
+export function createSigningKeyResolver(
+  options: { plcUrl?: string; timeoutMs?: number; staleTtlMs?: number; maxTtlMs?: number } = {},
+): SigningKeyResolver {
+  // Step 06e: cache DID documents. Without a cache every checkAccess call
+  // (one per credential mint) fetched the authority's DID document from PLC.
+  // A signature that fails against a cached key is retried by verifyJwt with
+  // forceRefresh, so a rotated key is picked up at once; a stale entry is
+  // served while it refreshes in the background, and dropped after maxTtl.
+  const didCache = new MemoryCache(options.staleTtlMs ?? 5 * 60_000, options.maxTtlMs ?? 30 * 60_000);
+  const resolver = new IdResolver({ plcUrl: options.plcUrl, timeout: options.timeoutMs ?? 3000, didCache });
   return (did, forceRefresh) => resolver.did.resolveAtprotoKey(did, forceRefresh);
 }
 
