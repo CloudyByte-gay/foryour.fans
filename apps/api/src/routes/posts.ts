@@ -15,6 +15,7 @@ import { listEffectiveLabels } from "@foryour-fans/moderation";
 import { canAccess, TierNotFoundError, getOwnedTier } from "@foryour-fans/subscriptions";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import type { SpacesMetrics } from "../metrics.js";
 import { requireCsrf, requireSession } from "../plugins/session.js";
 import { findActiveCreatorByIdentifier } from "../services/creators.js";
 
@@ -23,7 +24,13 @@ export interface PostsRoutesOptions {
   contentRepository: ContentRepository;
   likeService: LikeService;
   /** Spaces step 05: decrypts space post bodies for entitled viewers. Absent → bodies pass through. */
-  spacePostBodies?: SpacePostBodies;
+  spacePostBodies?: SpacePostBodiesOption;
+}
+
+/** The body-reveal service plus where to count outcomes (step 05d). */
+export interface SpacePostBodiesOption {
+  service: SpacePostBodies;
+  metrics?: SpacesMetrics;
 }
 
 /**
@@ -31,10 +38,19 @@ export interface PostsRoutesOptions {
  * viewer already passed checkPostAccess for.
  */
 export async function revealBodies<T extends PostRecord>(
-  spacePostBodies: SpacePostBodies | undefined,
+  spacePostBodies: SpacePostBodiesOption | undefined,
   posts: readonly T[],
 ): Promise<Array<RevealedPost<T>>> {
-  return spacePostBodies ? spacePostBodies.reveal(posts) : [...posts];
+  if (!spacePostBodies) return [...posts];
+  const revealed = await spacePostBodies.service.reveal(posts);
+  const counter = spacePostBodies.metrics?.postBodies;
+  if (counter) {
+    revealed.forEach((p, i) => {
+      if (p.bodyUnavailable) counter.inc({ outcome: "unavailable" });
+      else if (p.text !== posts[i]!.text) counter.inc({ outcome: "revealed" });
+    });
+  }
+  return revealed;
 }
 
 const createBodySchema = z.object({

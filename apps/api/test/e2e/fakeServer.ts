@@ -25,9 +25,19 @@
  *    ACTIVE (packages/subscriptions/src/webhooks.ts).
  */
 import { syncUserFromProfile } from "@foryour-fans/auth";
-import { CreatorOwnedContentRepository, FakePds, LikeService } from "@foryour-fans/content";
+import { audienceSpaceUri, spaceRecordUri, type AudienceSpaceStore } from "@foryour-fans/atproto";
+import { AtprotoSpacesContentRepository, FakePds, LikeService, SpacePostBodies } from "@foryour-fans/content";
 import { getPrismaClient } from "@foryour-fans/database";
-import { fixedResultMediaProcessor, type ObjectStorage } from "@foryour-fans/media";
+import {
+  decryptText,
+  encryptBytes,
+  encryptText,
+  fixedResultMediaProcessor,
+  generateContentKey,
+  unwrapContentKey,
+  wrapContentKey,
+  type ObjectStorage,
+} from "@foryour-fans/media";
 import { PassthroughContentClassifier } from "@foryour-fans/moderation";
 import { getRedisClient } from "@foryour-fans/shared";
 import {
@@ -171,14 +181,44 @@ const e2eObjectStorage: ObjectStorage = {
 // fans.foryour.post (prompts/bluesky-public-posts.md), so the composer /
 // feed / creator-page specs see a real "Bluesky" badge.
 const pds = new FakePds();
-const contentRepository = new CreatorOwnedContentRepository(prisma, {
+
+// Spaces step 05d: every gated post the browser suite writes goes into an
+// in-memory audience space (encrypted body + media, wrapped keys, ciphertext
+// cache), and is read back through SpacePostBodies for entitled viewers. So
+// the whole web e2e regression-tests the Spaces read/write path, and
+// e2e/spaces.spec.ts checks what subscribers and strangers see.
+const E2E_WRAP_SECRET = "e2e-spaces-wrap-secret-not-for-production";
+let spaceCids = 0;
+const spaceStore: AudienceSpaceStore = {
+  createAudienceSpace: async (did, { skey }) => ({ spaceUri: audienceSpaceUri(did, skey) }),
+  putSpaceRecord: async (did, spaceUri, { collection, rkey }) => ({
+    uri: spaceRecordUri(spaceUri, did, collection, rkey),
+    cid: `bafye2espace${++spaceCids}`,
+  }),
+  deleteSpaceRecord: async () => {},
+  uploadBlob: async () => ({ blob: {}, cid: `bafke2espace${++spaceCids}` }),
+};
+const contentRepository = new AtprotoSpacesContentRepository(prisma, {
   publishAtRecord: pds.publish,
   deleteAtRecord: pds.delete,
   readAtRecord: pds.read,
   listAtRecords: pds.list,
-  crypto: null,
+  crypto: {
+    generateContentKey,
+    encryptText,
+    encryptBytes,
+    wrapKey: (key) => wrapContentKey(key, E2E_WRAP_SECRET),
+  },
   resolveHandleToDid: async () => null,
-  config: { sourceApp: "foryour.fans", gatedContentEnabled: false },
+  config: { sourceApp: "foryour.fans", gatedContentEnabled: true },
+  spaceStore,
+  managingApp: "did:web:e2e.foryour.test#foryour_fans_spaces",
+  isSpacesCreator: () => true,
+  readMediaBytes: async (key) => new Uint8Array(blobs.get(key)?.body ?? Buffer.alloc(0)),
+});
+const spacePostBodies = new SpacePostBodies(prisma, {
+  unwrapKey: (wrapped) => unwrapContentKey(wrapped, E2E_WRAP_SECRET),
+  decryptText: (payload, key) => decryptText(payload as Parameters<typeof decryptText>[0], key),
 });
 
 // Likes dual-publish into the same in-memory FakePds, so the web e2e exercises
@@ -212,6 +252,7 @@ const app = buildApp({
   paymentProvider,
   payoutProvider,
   contentRepository,
+  spacePostBodies,
   likeService,
   objectStorage: e2eObjectStorage,
   mediaProcessor: fixedResultMediaProcessor("ready"),
@@ -274,6 +315,19 @@ app.post("/__e2e__/verify-creator", async (request, reply) => {
   }
   await prisma.creator.update({ where: { id: creator.id }, data: { verificationStatus: "VERIFIED" } });
   return { ok: true };
+});
+
+// Test-only (Spaces step 05d): publishes a SUBSCRIBERS post as the seeded
+// OTHER_CREATOR through the real Spaces write path, so e2e/subscriber-spaces
+// can check what an anonymous visitor and a subscriber see of a space post.
+app.post("/__e2e__/spaces/seed-post", async (request, reply) => {
+  const { text } = (request.body ?? {}) as { text?: string };
+  if (!text) {
+    return reply.status(400).send({ error: "text is required" });
+  }
+  const creator = await prisma.creator.findUniqueOrThrow({ where: { did: OTHER_CREATOR.did } });
+  const post = await contentRepository.createPost({ creatorId: creator.id, visibility: "SUBSCRIBERS", text });
+  return { id: post.id };
 });
 
 // Test-only: the fake OAuth flow above always logs the browser in as the one

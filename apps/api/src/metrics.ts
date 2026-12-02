@@ -1,9 +1,24 @@
-import { collectDefaultMetrics, Histogram, Registry } from "prom-client";
+import { collectDefaultMetrics, Counter, Histogram, Registry } from "prom-client";
 import type { FastifyInstance } from "fastify";
 
 export interface Metrics {
   registry: Registry;
   httpRequestDuration: Histogram<"method" | "route" | "status_code">;
+  spaces: SpacesMetrics;
+}
+
+/**
+ * Spaces step 05d: private-safe counters. Labels are small fixed sets
+ * (outcome, decision, reason), never a DID, post, space or client id.
+ * Alert and stop thresholds: docs/spaces-canary-runbook.md.
+ */
+export interface SpacesMetrics {
+  /** Space post bodies an entitled viewer asked for: revealed, or unavailable (no cache/key, stale, undecryptable). */
+  postBodies: Counter<"outcome">;
+  /** Writes refused because the creator's content was fenced for cutover/rollback. */
+  fenceRefusals: Counter<string>;
+  /** checkAccess answers to space hosts. */
+  checkAccessDecisions: Counter<"decision" | "reason">;
 }
 
 /**
@@ -27,7 +42,27 @@ export function createMetrics(): Metrics {
     registers: [registry],
   });
 
-  return { registry, httpRequestDuration };
+  const spaces: SpacesMetrics = {
+    postBodies: new Counter({
+      name: "spaces_post_bodies_total",
+      help: "Space post bodies requested by entitled viewers, by outcome (revealed | unavailable).",
+      labelNames: ["outcome"],
+      registers: [registry],
+    }),
+    fenceRefusals: new Counter({
+      name: "spaces_fence_refusals_total",
+      help: "Writes refused while a creator's content was fenced for a Spaces cutover or rollback.",
+      registers: [registry],
+    }),
+    checkAccessDecisions: new Counter({
+      name: "spaces_checkaccess_decisions_total",
+      help: "Managing-app checkAccess answers to space hosts, by decision (allowed | denied) and reason.",
+      labelNames: ["decision", "reason"],
+      registers: [registry],
+    }),
+  };
+
+  return { registry, httpRequestDuration, spaces };
 }
 
 export interface MetricsRoutesOptions {

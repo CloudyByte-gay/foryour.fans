@@ -1,5 +1,5 @@
 import type { PrismaClient } from "@foryour-fans/database";
-import type { ContentRepository, SpacePostBodies } from "@foryour-fans/content";
+import type { ContentRepository } from "@foryour-fans/content";
 import {
   DashboardRangeError,
   getCreatorDashboard,
@@ -10,13 +10,13 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../plugins/session.js";
-import { revealBodies } from "./posts.js";
+import { revealBodies, type SpacePostBodiesOption } from "./posts.js";
 
 export interface DashboardRoutesOptions {
   prisma: PrismaClient;
   contentRepository: ContentRepository;
   payoutProvider: PayoutProvider;
-  spacePostBodies?: SpacePostBodies;
+  spacePostBodies?: SpacePostBodiesOption;
 }
 
 const DEFAULT_RANGE_DAYS = 30;

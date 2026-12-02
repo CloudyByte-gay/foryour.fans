@@ -1,12 +1,14 @@
 import { isSpacesMigrationFenceError } from "@foryour-fans/content";
 import type { FastifyError, FastifyInstance } from "fastify";
 import type { ErrorReporter } from "../errorReporting.js";
+import type { SpacesMetrics } from "../metrics.js";
 
-export function registerErrorHandler(app: FastifyInstance, errorReporter: ErrorReporter): void {
+export function registerErrorHandler(app: FastifyInstance, errorReporter: ErrorReporter, spacesMetrics?: SpacesMetrics): void {
   app.setErrorHandler((error: FastifyError, request, reply) => {
     // Spaces step 04c: a creator's content is fenced while it moves between
     // storage backends. A short, retryable refusal, not a server error.
     if (isSpacesMigrationFenceError(error)) {
+      spacesMetrics?.fenceRefusals.inc();
       request.log.warn({ requestId: request.id }, "write refused: creator content is being migrated");
       return reply
         .status(503)

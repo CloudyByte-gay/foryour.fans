@@ -1,15 +1,15 @@
-import type { ContentRepository, LikeService, PostRecord, SpacePostBodies } from "@foryour-fans/content";
+import type { ContentRepository, LikeService, PostRecord } from "@foryour-fans/content";
 import type { PrismaClient } from "@foryour-fans/database";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { findActiveCreatorByIdentifier } from "../services/creators.js";
-import { checkPostAccess, revealBodies, toLockedStub, toPostResponse } from "./posts.js";
+import { checkPostAccess, revealBodies, toLockedStub, toPostResponse, type SpacePostBodiesOption } from "./posts.js";
 
 export interface FeedRoutesOptions {
   prisma: PrismaClient;
   contentRepository: ContentRepository;
   likeService: LikeService;
-  spacePostBodies?: SpacePostBodies;
+  spacePostBodies?: SpacePostBodiesOption;
 }
 
 const DEFAULT_LIMIT = 20;
