@@ -116,12 +116,14 @@ const classifier = new PassthroughContentClassifier();
 // CREATOR_OWNED_GATED_CONTENT_ENABLED is also set (see docs/creator-owned-pds.md
 // for why that stays off by default). ATPROTO_SPACES_ENABLED does not change
 // this selection on its own: Spaces step 02 adds only the managing-app access
-// endpoint (routes/spaces.ts). ATPROTO_SPACES_CONTENT_ENABLED (step 03, which
-// env.ts only allows on top of the gated path) swaps in
-// AtprotoSpacesContentRepository, which stores the opt-in cohort's gated
-// posts in their audience space (docs/spaces-implementation.md).
+// endpoint (routes/spaces.ts). ATPROTO_SPACES_CONTENT_ENABLED (step 03) swaps
+// in AtprotoSpacesContentRepository, which stores the opt-in cohort's gated
+// posts in their audience space (docs/spaces-implementation.md). Since step
+// 06a it needs the content crypto and key grant but not
+// CREATOR_OWNED_GATED_CONTENT_ENABLED: the public-repo PoC stays off.
 const gatedEnabled = env.CREATOR_OWNED_GATED_CONTENT_ENABLED;
-const contentCrypto = gatedEnabled
+const spacesContentEnabled = env.ATPROTO_SPACES_CONTENT_ENABLED;
+const contentCrypto = gatedEnabled || spacesContentEnabled
   ? {
       generateContentKey,
       encryptText: (text: string, key: Buffer) => encryptText(text, key),
@@ -151,7 +153,7 @@ const creatorOwnedDeps = {
   config: { sourceApp: "foryour.fans", gatedContentEnabled: gatedEnabled },
 };
 const spacesCreatorDids = new Set(env.ATPROTO_SPACES_CREATOR_DIDS);
-const contentRepository: ContentRepository = env.ATPROTO_SPACES_CONTENT_ENABLED
+const contentRepository: ContentRepository = spacesContentEnabled
   ? new AtprotoSpacesContentRepository(prisma, {
       ...creatorOwnedDeps,
       spaceStore: createLexAudienceSpaceStore((did) => oauthClient.restore(did)),
@@ -171,14 +173,14 @@ const contentRepository: ContentRepository = env.ATPROTO_SPACES_CONTENT_ENABLED
     ? new CreatorOwnedContentRepository(prisma, creatorOwnedDeps)
     : new PrivateContentRepository(prisma, publishAtRecord, deleteAtRecord);
 
-const keyGrantService = gatedEnabled
+const keyGrantService = gatedEnabled || spacesContentEnabled
   ? new KeyGrantService(prisma, (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!))
   : undefined;
 
 // Spaces step 05: space posts keep only ciphertext locally; routes decrypt
 // it for viewers who passed the entitlement check (same key custody as the
 // key grant above).
-const spacePostBodies = env.ATPROTO_SPACES_CONTENT_ENABLED
+const spacePostBodies = spacesContentEnabled
   ? new SpacePostBodies(prisma, {
       unwrapKey: (wrapped) => unwrapContentKey(wrapped, env.CONTENT_KEY_WRAP_SECRET!),
       decryptText: (payload, key) => decryptText(payload as Parameters<typeof decryptText>[0], key),

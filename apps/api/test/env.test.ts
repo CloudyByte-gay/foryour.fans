@@ -172,9 +172,9 @@ describe("loadEnv atproto Spaces flags", () => {
       ATPROTO_SPACES_ENABLED: "true",
       ATPROTO_SPACES_MANAGING_APP: "did:web:foryour.fans#foryour_fans_spaces",
     };
-    const GATED = {
+    // Step 06a: what Spaces content needs, without the public-repo gated PoC.
+    const CONTENT = {
       CREATOR_OWNED_PDS_ENABLED: "true",
-      CREATOR_OWNED_GATED_CONTENT_ENABLED: "true",
       CONTENT_KEY_WRAP_SECRET: "test-wrap-secret",
     };
 
@@ -183,20 +183,45 @@ describe("loadEnv atproto Spaces flags", () => {
     });
 
     it("requires ATPROTO_SPACES_ENABLED", () => {
-      expect(() => loadEnv({ ...REQUIRED, ...GATED, ATPROTO_SPACES_CONTENT_ENABLED: "true" })).toThrow(
+      expect(() => loadEnv({ ...REQUIRED, ...CONTENT, ATPROTO_SPACES_CONTENT_ENABLED: "true" })).toThrow(
         /ATPROTO_SPACES_CONTENT_ENABLED requires ATPROTO_SPACES_ENABLED/,
       );
     });
 
-    it("requires the gated-content path", () => {
-      expect(() => loadEnv({ ...REQUIRED, ...SPACES, ATPROTO_SPACES_CONTENT_ENABLED: "true" })).toThrow(
-        /requires CREATOR_OWNED_GATED_CONTENT_ENABLED/,
-      );
+    it("requires CREATOR_OWNED_PDS_ENABLED", () => {
+      expect(() =>
+        loadEnv({ ...REQUIRED, ...SPACES, CONTENT_KEY_WRAP_SECRET: "test-wrap-secret", ATPROTO_SPACES_CONTENT_ENABLED: "true" }),
+      ).toThrow(/ATPROTO_SPACES_CONTENT_ENABLED requires CREATOR_OWNED_PDS_ENABLED/);
     });
 
-    it("loads with both prerequisites outside production", () => {
-      const env = loadEnv({ ...REQUIRED, ...SPACES, ...GATED, ATPROTO_SPACES_CONTENT_ENABLED: "true" });
+    it("requires CONTENT_KEY_WRAP_SECRET", () => {
+      expect(() =>
+        loadEnv({ ...REQUIRED, ...SPACES, CREATOR_OWNED_PDS_ENABLED: "true", ATPROTO_SPACES_CONTENT_ENABLED: "true" }),
+      ).toThrow(/CONTENT_KEY_WRAP_SECRET is required when ATPROTO_SPACES_CONTENT_ENABLED/);
+    });
+
+    it("no longer requires the public-repo gated PoC", () => {
+      const env = loadEnv({ ...REQUIRED, ...SPACES, ...CONTENT, ATPROTO_SPACES_CONTENT_ENABLED: "true" });
       expect(env.ATPROTO_SPACES_CONTENT_ENABLED).toBe(true);
+      expect(env.CREATOR_OWNED_GATED_CONTENT_ENABLED).toBe(false);
+    });
+
+    it("still loads alongside the public-repo gated PoC outside production", () => {
+      const env = loadEnv({
+        ...REQUIRED,
+        ...SPACES,
+        ...CONTENT,
+        CREATOR_OWNED_GATED_CONTENT_ENABLED: "true",
+        ATPROTO_SPACES_CONTENT_ENABLED: "true",
+      });
+      expect(env.ATPROTO_SPACES_CONTENT_ENABLED).toBe(true);
+    });
+
+    it("is still refused in production, with or without the PoC flag", () => {
+      const production = { NODE_ENV: "production", ATPROTO_OAUTH_MODE: "hosted", ATPROTO_OAUTH_PRIVATE_KEY: "k" };
+      expect(() => loadEnv({ ...REQUIRED, ...production, ...SPACES, ...CONTENT, ATPROTO_SPACES_CONTENT_ENABLED: "true" })).toThrow(
+        /ATPROTO_SPACES_ENABLED must never be true with NODE_ENV=production/,
+      );
     });
   });
 

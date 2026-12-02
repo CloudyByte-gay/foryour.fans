@@ -27,7 +27,7 @@ NODE_ENV=development                 # production refuses all of the below
 ATPROTO_SPACES_ENABLED=true
 ATPROTO_SPACES_CONTENT_ENABLED=true
 CREATOR_OWNED_PDS_ENABLED=true
-CREATOR_OWNED_GATED_CONTENT_ENABLED=true   # required by the line above; see "Known blocker"
+CREATOR_OWNED_GATED_CONTENT_ENABLED=false  # public-repo PoC; not needed since step 06a
 CONTENT_KEY_WRAP_SECRET=<staging secret, ≥16 chars, escrowed>
 ATPROTO_SPACES_MANAGING_APP=<our did#serviceId on staging>
 ATPROTO_SPACES_ALLOWED_CLIENT_IDS=<staging client-metadata URL>
@@ -44,10 +44,11 @@ Processes:
 
 All of them share Redis for the OAuth refresh lock.
 
-**Known blocker for production (not for staging):** production refuses
-`CREATOR_OWNED_GATED_CONTENT_ENABLED` (it also enables the public-repo gated
-path), and `ATPROTO_SPACES_CONTENT_ENABLED` requires it. Step 06 must give
-the Spaces repository its own gated switch before any production rollout.
+**Config coupling resolved in step 06a:** `ATPROTO_SPACES_CONTENT_ENABLED`
+now needs `CREATOR_OWNED_PDS_ENABLED` and `CONTENT_KEY_WRAP_SECRET`, not
+`CREATOR_OWNED_GATED_CONTENT_ENABLED`, so the public-repo gated PoC stays off
+(and stays refused in production). Production still refuses
+`ATPROTO_SPACES_ENABLED` until step 06 is authorized with a production GO.
 
 ## Procedure, per canary creator
 

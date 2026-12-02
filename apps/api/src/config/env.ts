@@ -148,11 +148,14 @@ const envSchema = z
     /**
      * Spaces step 03: store cohort creators' gated posts in their
      * `fans.foryour.audience` space (AtprotoSpacesContentRepository) instead
-     * of their public repo. Unlike the access endpoint above, this DOES build
-     * on the gated-content path: bodies stay encrypted and keys still go
-     * through the key grant. Requires ATPROTO_SPACES_ENABLED and
-     * CREATOR_OWNED_GATED_CONTENT_ENABLED, so production refuses it twice.
-     * Only creators in ATPROTO_SPACES_CREATOR_DIDS whose PDS host is in
+     * of their public repo. Bodies stay encrypted (CONTENT_KEY_WRAP_SECRET)
+     * and keys still go through the key grant, but it does NOT need
+     * CREATOR_OWNED_GATED_CONTENT_ENABLED (step 06a): that flag turns on the
+     * public-repo encrypted PoC, which this path never writes. Non-cohort
+     * creators' gated posts stay private in Postgres. Requires
+     * ATPROTO_SPACES_ENABLED (refused in production) and
+     * CREATOR_OWNED_PDS_ENABLED (the repository it extends). Only creators in
+     * ATPROTO_SPACES_CREATOR_DIDS whose PDS host is in
      * ATPROTO_SPACES_SUPPORTED_HOSTS are routed to a space.
      */
     ATPROTO_SPACES_CONTENT_ENABLED: booleanEnvFlag(false),
@@ -238,9 +241,13 @@ const envSchema = z
     message: "ATPROTO_SPACES_CONTENT_ENABLED requires ATPROTO_SPACES_ENABLED",
     path: ["ATPROTO_SPACES_CONTENT_ENABLED"],
   })
-  .refine((env) => !env.ATPROTO_SPACES_CONTENT_ENABLED || env.CREATOR_OWNED_GATED_CONTENT_ENABLED, {
-    message: "ATPROTO_SPACES_CONTENT_ENABLED requires CREATOR_OWNED_GATED_CONTENT_ENABLED (gated bodies stay encrypted in a space)",
+  .refine((env) => !env.ATPROTO_SPACES_CONTENT_ENABLED || env.CREATOR_OWNED_PDS_ENABLED, {
+    message: "ATPROTO_SPACES_CONTENT_ENABLED requires CREATOR_OWNED_PDS_ENABLED",
     path: ["ATPROTO_SPACES_CONTENT_ENABLED"],
+  })
+  .refine((env) => !env.ATPROTO_SPACES_CONTENT_ENABLED || Boolean(env.CONTENT_KEY_WRAP_SECRET), {
+    message: "CONTENT_KEY_WRAP_SECRET is required when ATPROTO_SPACES_CONTENT_ENABLED=true (space bodies stay encrypted)",
+    path: ["CONTENT_KEY_WRAP_SECRET"],
   })
   // Spaces step 02 stops with the integration disabled; production enabling
   // is step 06 and needs explicit authorization (docs/spaces-production-readiness.md
