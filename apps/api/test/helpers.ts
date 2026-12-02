@@ -145,6 +145,8 @@ export interface LoginOverrides {
   spacePostBodies?: SpacePostBodies;
   /** Key vault tests: the creator key vault service. */
   keyVault?: CreatorKeyVault;
+  /** Spaces tests: resolves a creator's PDS URL from their DID document. */
+  resolveCreatorPdsUrl?: (did: string) => Promise<string | null>;
   /** Sign in as this DID instead of a fresh one. */
   did?: string;
   /** Env vars on top of testEnv() (e.g. turning Spaces on). */
@@ -197,6 +199,7 @@ export async function loginNewUser(handle: string, overrides: LoginOverrides = {
     keyGrantService: overrides.keyGrantService,
     spacePostBodies: overrides.spacePostBodies,
     keyVault: overrides.keyVault,
+    resolveCreatorPdsUrl: overrides.resolveCreatorPdsUrl ?? (async () => null),
     classifier: new PassthroughContentClassifier(),
   });
 

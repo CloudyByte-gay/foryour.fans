@@ -256,6 +256,8 @@ const app = buildApp({
   likeService,
   objectStorage: e2eObjectStorage,
   mediaProcessor: fixedResultMediaProcessor("ready"),
+  // Never resolve fixture DIDs over the network.
+  resolveCreatorPdsUrl: async () => null,
   classifier: new PassthroughContentClassifier(),
 });
 

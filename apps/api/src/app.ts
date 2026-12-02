@@ -87,6 +87,8 @@ export interface BuildAppOptions {
   spacePostBodies?: SpacePostBodies;
   /** Creator key vault (docs/creator-key-recovery.md). Present only with Spaces content. */
   keyVault?: CreatorKeyVault;
+  /** Resolves a creator's PDS URL when it was never recorded (tests inject a fake). */
+  resolveCreatorPdsUrl?: (did: string) => Promise<string | null>;
   /** Phase 14 — automated report-triage hook; see @foryour-fans/moderation's classifiers/types.ts. */
   classifier: ContentClassifier;
   /** Phase 15 — see errorReporting.ts. Defaults to a real, logging-based reporter if omitted. */
@@ -118,6 +120,7 @@ export function buildApp({
   keyGrantService,
   spacePostBodies,
   keyVault,
+  resolveCreatorPdsUrl,
   classifier,
   errorReporter,
   resolveSpaceSigningKey,
@@ -305,6 +308,7 @@ export function buildApp({
         contentEnabled: env.ATPROTO_SPACES_CONTENT_ENABLED,
         keyVault,
         vaultRateLimitMax: env.NODE_ENV === "test" ? 200 : 5,
+        resolvePdsUrl: resolveCreatorPdsUrl,
         creatorCohort: env.ATPROTO_SPACES_CREATOR_DIDS,
         supportedHosts: env.ATPROTO_SPACES_SUPPORTED_HOSTS,
       });

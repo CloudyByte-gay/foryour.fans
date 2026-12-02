@@ -149,6 +149,72 @@ describe("POST /creators/me/spaces/consent (step 05b)", () => {
   });
 });
 
+describe("creator PDS host (POC deploy fix)", () => {
+  it("resolves a PDS host that was never recorded, then checks it", async () => {
+    const did = newDid();
+    const resolved: string[] = [];
+    const s = await loginAndBecomeCreator(uniqueHandle("pdsresolve"), {
+      did,
+      env: SPACES_ENV(did),
+      resolveCreatorPdsUrl: async (d) => {
+        resolved.push(d);
+        return "https://pds.example.test";
+      },
+      oauth: { restore: async () => ({ did, getTokenInfo: async () => ({ scope: `${BASE_OAUTH_SCOPE} ${creatorSpacesScope()}` }) }) as unknown as OAuthSession },
+    });
+    sessions.push(s);
+    expect((await prisma.creator.findUniqueOrThrow({ where: { did } })).pdsUrl).toBeNull();
+
+    const body = (await status(s)).json();
+    expect(body).toMatchObject({ available: true, permission: "granted" });
+    expect(body.unavailableReason).toBeUndefined();
+    expect((await prisma.creator.findUniqueOrThrow({ where: { did } })).pdsUrl).toBe("https://pds.example.test");
+    // Recorded once; not re-resolved on the next visit.
+    await status(s);
+    expect(resolved).toEqual([did]);
+  });
+
+  it("still says host-not-supported when the DID document can't be resolved or names another host", async () => {
+    const did = newDid();
+    const s = await loginAndBecomeCreator(uniqueHandle("pdsunknown"), { did, env: SPACES_ENV(did), resolveCreatorPdsUrl: async () => null });
+    sessions.push(s);
+    expect((await status(s)).json()).toMatchObject({ available: false, unavailableReason: "host-not-supported" });
+
+    const other = newDid();
+    const t = await loginAndBecomeCreator(uniqueHandle("pdsother"), { did: other, env: SPACES_ENV(other), resolveCreatorPdsUrl: async () => "https://elsewhere.example" });
+    sessions.push(t);
+    expect((await status(t)).json()).toMatchObject({ available: false, unavailableReason: "host-not-supported" });
+  });
+
+  it("records the PDS host at login from the token's audience, and follows a move", async () => {
+    const did = newDid();
+    let aud = "https://pds.example.test";
+    let lastState: string | null = null;
+    const s = await loginAndBecomeCreator(uniqueHandle("pdslogin"), {
+      did,
+      env: SPACES_ENV(did),
+      oauth: {
+        authorize: async (_handle, options) => {
+          lastState = options?.state ?? null;
+          return new URL("https://pds.example/oauth/authorize?fake=1");
+        },
+        callback: async (params) => ({
+          session: { did, getTokenInfo: async () => ({ aud }) } as unknown as OAuthSession,
+          state: params.get("appstate") ?? lastState,
+        }),
+      },
+    });
+    sessions.push(s);
+    const login = () =>
+      s.app.inject({ method: "GET", url: `/auth/atproto/callback?code=x&state=y&appstate=st`, cookies: { ff_oauth_state: "st" } });
+    expect((await login()).statusCode).toBe(302);
+    expect((await prisma.creator.findUniqueOrThrow({ where: { did } })).pdsUrl).toBe("https://pds.example.test");
+    aud = "https://new-host.example";
+    await login();
+    expect((await prisma.creator.findUniqueOrThrow({ where: { did } })).pdsUrl).toBe("https://new-host.example");
+  });
+});
+
 describe("OAuth callback with a re-consent intent", () => {
   it("refuses a grant completed by a different account", async () => {
     const did = newDid();
