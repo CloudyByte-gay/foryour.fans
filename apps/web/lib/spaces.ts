@@ -23,6 +23,58 @@ export interface CreatorSpacesStatus {
     postsHeldBack: number;
     switchedAt: string | null;
   };
+  /** The creator's key vault; null when private storage isn't available. */
+  keyVault: KeyVaultStatus | null;
+}
+
+export interface KeyVaultStatus {
+  setUp: boolean;
+  setUpAt: string | null;
+  /** Keys to the creator's subscriber-only posts and media. */
+  keys: number;
+  /** How many of them have a copy in the vault. */
+  inVault: number;
+}
+
+export const MIN_VAULT_PASSPHRASE_LENGTH = 12;
+
+/** Plain-language copy for the key vault. Kept here so tests and audits read one place. */
+export const KEY_VAULT_COPY = {
+  what:
+    "Your subscriber-only posts are encrypted. Your key vault keeps a copy of their keys in your own account, locked with a passphrase only you know. With it you can read your own posts without foryour.fans, and we can put your keys back if we ever lose them.",
+  host: "Your account's host stores the vault, but can't open it.",
+  passphraseWarning:
+    "Nobody can recover this passphrase, including foryour.fans. Without it, your vault can't be opened. Use a long passphrase and keep it in a password manager.",
+  usOnce:
+    "We use your passphrase once, to lock your vault, and never store it. foryour.fans can still read your posts to show them to subscribers; the vault doesn't change that.",
+  restore:
+    "If foryour.fans has lost some of your keys (for example after restoring from a backup), enter your passphrase to put them back from your vault.",
+} as const;
+
+export type VaultOutcome<T> = { ok: true; value: T } | { ok: false; message: string };
+
+async function vaultPost<T>(path: string, passphrase: string): Promise<VaultOutcome<T>> {
+  const res = await apiFetch(path, {
+    method: "POST",
+    headers: { ...(csrfHeaders() as Record<string, string>), "content-type": "application/json" },
+    body: JSON.stringify({ passphrase }),
+  });
+  const body = (await res.json().catch(() => null)) as (T & { error?: { message?: string } }) | null;
+  if (!res.ok || !body) return { ok: false, message: body?.error?.message ?? "Something went wrong. Try again." };
+  return { ok: true, value: body };
+}
+
+/** Sets up (or replaces) the creator's key vault with a new passphrase. */
+export function setUpKeyVault(passphrase: string) {
+  return vaultPost<KeyVaultStatus & { written: number; failed: number }>("/creators/me/key-vault", passphrase);
+}
+
+/** Puts back keys foryour.fans has lost, from the creator's vault. */
+export function restoreKeyVault(passphrase: string) {
+  return vaultPost<{ restored: number; present: number; unreadable: number; tierMissing: number }>(
+    "/creators/me/key-vault/restore",
+    passphrase,
+  );
 }
 
 /** Plain-language copy for where posts are stored. Kept here so tests and audits read one place. */

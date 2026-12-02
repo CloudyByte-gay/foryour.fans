@@ -9,6 +9,7 @@ function status(over: Partial<CreatorSpacesStatus> = {}): CreatorSpacesStatus {
     permission: "granted",
     newPostsStoredIn: "your-account",
     move: { status: "not-started", postsReady: 0, postsTotal: 0, postsHeldBack: 0, switchedAt: null },
+    keyVault: null,
     ...over,
   };
 }
