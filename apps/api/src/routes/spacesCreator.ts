@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   BASE_OAUTH_SCOPE,
   creatorSpacesScope,
+  grantsCreatorSpacesScope,
   isSupportedSpacesHost,
   resolveDid,
   type OAuthClientLike,
@@ -89,13 +90,9 @@ const MOVE_STATUS: Record<SpacesMigrationState, CreatorMoveStatus> = {
   RETIRED: "done",
 };
 
-/** True if an OAuth scope string includes every creator space permission (audience spaces and key vault). */
+/** True if an OAuth scope string covers every creator space permission (audience spaces and key vault). */
 export function grantsCreatorSpaces(scope: string | undefined): boolean {
-  if (!scope) return false;
-  const granted = new Set(scope.split(/\s+/));
-  return creatorSpacesScope()
-    .split(" ")
-    .every((p) => granted.has(p));
+  return grantsCreatorSpacesScope(scope);
 }
 
 export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesCreatorRoutesOptions): Promise<void> {
