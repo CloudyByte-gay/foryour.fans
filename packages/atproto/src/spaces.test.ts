@@ -8,6 +8,7 @@ import {
   SpaceServiceAuthError,
   audienceSpaceUri,
   creatorSpacesScope,
+  grantsCreatorSpacesScope,
   KEY_VAULT_SPACE_TYPE,
   keyVaultUri,
   isSupportedSpacesHost,
@@ -95,6 +96,30 @@ describe("creatorSpacesScope", () => {
 
   it("names the key vault by the creator's DID", () => {
     expect(keyVaultUri(AUTHORITY)).toBe(`at:space/${AUTHORITY}/${KEY_VAULT_SPACE_TYPE}/self`);
+  });
+});
+
+describe("grantsCreatorSpacesScope", () => {
+  const base = "atproto transition:generic";
+  it("accepts our scopes as requested, and as an authorization server materializes them", () => {
+    expect(grantsCreatorSpacesScope(`${base} ${creatorSpacesScope()}`)).toBe(true);
+    // As at.hwsc.link returned them: collections filled in, params reordered.
+    const materialized = [
+      "space:fans.foryour.audience?collection=fans.foryour.media&collection=fans.foryour.post&manage=create&manage=update&manage=delete",
+      "space:fans.foryour.keyVault?collection=fans.foryour.vaultContentKey&collection=fans.foryour.vaultRecoveryKey&manage=create",
+    ].join(" ");
+    expect(grantsCreatorSpacesScope(`${base} ${materialized}`)).toBe(true);
+  });
+
+  it("refuses a grant missing a space type or a manage right", () => {
+    expect(grantsCreatorSpacesScope(base)).toBe(false);
+    expect(grantsCreatorSpacesScope(undefined)).toBe(false);
+    const [audience] = creatorSpacesScope().split(" ");
+    expect(grantsCreatorSpacesScope(`${base} ${audience}`)).toBe(false); // no vault
+    expect(
+      grantsCreatorSpacesScope(`${base} space:fans.foryour.audience?manage=create space:fans.foryour.keyVault?manage=create`),
+    ).toBe(false); // audience without update/delete
+    expect(grantsCreatorSpacesScope(`${base} space:com.example.forum?manage=create&manage=update&manage=delete`)).toBe(false);
   });
 });
 

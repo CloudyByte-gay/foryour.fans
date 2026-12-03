@@ -66,6 +66,15 @@ describe("GET /creators/me/spaces (step 05b)", () => {
     }
   });
 
+  it("counts a grant the server rewrote (materialized collections) as granted", async () => {
+    const materialized = [
+      "space:fans.foryour.audience?collection=fans.foryour.media&collection=fans.foryour.post&manage=create&manage=update&manage=delete",
+      "space:fans.foryour.keyVault?collection=fans.foryour.vaultContentKey&collection=fans.foryour.vaultRecoveryKey&manage=create",
+    ].join(" ");
+    const s = await creatorWith(`${BASE_OAUTH_SCOPE} ${materialized}`);
+    expect((await status(s)).json().permission).toBe("granted");
+  });
+
   it("explains why it's unavailable, and never leaks space references", async () => {
     const outside = await creatorWith(BASE_OAUTH_SCOPE, { inCohort: false });
     const res = await status(outside);
