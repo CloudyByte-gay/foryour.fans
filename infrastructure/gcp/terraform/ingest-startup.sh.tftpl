@@ -22,13 +22,25 @@ docker-credential-gcr configure-docker --registries="$REGION-docker.pkg.dev"
 # Read a Secret Manager secret using the VM's own service-account token from
 # the metadata server (curl/sed/base64 only — no gcloud/python on COS).
 MD="http://metadata.google.internal/computeMetadata/v1"
+# Responses are flattened to one line first: sed works line by line, and a
+# pretty-printed (or error) body otherwise reached base64 whole.
 TOKEN=$(curl -s -H "Metadata-Flavor: Google" \
   "$MD/instance/service-accounts/default/token" \
-  | sed -E 's/.*"access_token":"([^"]+)".*/\1/')
+  | tr -d '\n' | sed -E 's/.*"access_token": *"([^"]+)".*/\1/')
 secret() {
-  curl -s -H "Authorization: Bearer $TOKEN" \
+  local body
+  body=$(curl -s -H "Authorization: Bearer $TOKEN" \
     "https://secretmanager.googleapis.com/v1/projects/${project_id}/secrets/$1/versions/latest:access" \
-    | sed -E 's/.*"data": ?"([^"]+)".*/\1/' | base64 -d
+    | tr -d '\n ')
+  case "$body" in
+    *'"data":"'*) printf '%s' "$body" | sed -E 's/.*"data":"([^"]+)".*/\1/' | base64 -d ;;
+    *)
+      # Never echo the body of a successful read; an error body names the
+      # problem (e.g. PERMISSION_DENIED) on the serial console.
+      echo "secret $1: no data in response: $(printf '%s' "$body" | grep -o '"status":"[A-Z_]*"' | head -1)" >&2
+      return 1
+      ;;
+  esac
 }
 
 DB_URL=$(secret "${secret_id}")
