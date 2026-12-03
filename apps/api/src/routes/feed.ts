@@ -84,6 +84,12 @@ export async function feedRoutes(
           select: { creatorId: true },
         });
         unlockedCreatorIds = activeSubs.map((s) => s.creatorId);
+        // A creator always sees their own subscriber-only and tier posts
+        // (evaluateEntitlement: the creator is always allowed); without this
+        // they were never even candidates, since nobody subscribes to
+        // themselves.
+        const own = await prisma.creator.findUnique({ where: { userId: user.id }, select: { id: true } });
+        if (own && !unlockedCreatorIds.includes(own.id)) unlockedCreatorIds.push(own.id);
       }
     }
 
