@@ -113,6 +113,31 @@ describe("GET /feed", () => {
     await cleanupUser(subscriber.did);
   });
 
+  it("a creator sees their own SUBSCRIBERS and TIER posts in the home feed, with bodies", async () => {
+    const creator = await loginAndBecomeCreator(uniqueHandle("ownfeed"));
+    const tierId = await createTierFor(creator, { name: "Gold" });
+    await createPostFor(creator, { visibility: "SUBSCRIBERS", text: "my subscribers post" });
+    await createPostFor(creator, { visibility: "TIER", minimumTierId: tierId, text: "my gold post" });
+
+    const response = await creator.app.inject({ method: "GET", url: "/feed", cookies: { ff_session: creator.sessionId } });
+    const texts = (response.json() as Array<{ text: string }>).map((p) => p.text);
+    expect(texts).toContain("my subscribers post");
+    expect(texts).toContain("my gold post");
+
+    // Still nobody else's: a logged-in stranger doesn't get them.
+    const stranger = await loginNewUser(uniqueHandle("ownfeedstranger"));
+    const theirs = (
+      (await stranger.app.inject({ method: "GET", url: "/feed", cookies: { ff_session: stranger.sessionId } })).json() as Array<{ text: string }>
+    ).map((p) => p.text);
+    expect(theirs).not.toContain("my gold post");
+    expect(theirs).not.toContain("my subscribers post");
+
+    await creator.app.close();
+    await stranger.app.close();
+    await cleanupUser(creator.did);
+    await cleanupUser(stranger.did);
+  });
+
   it("excludes posts from a SUSPENDED creator", async () => {
     const creator = await loginAndBecomeCreator(uniqueHandle("iris"));
     await createPostFor(creator, { visibility: "PUBLIC", text: "before suspension" });
