@@ -82,6 +82,38 @@ export function creatorSpacesScope(): string {
     .join(" ");
 }
 
+/**
+ * True if a granted OAuth scope string covers every creator space
+ * permission, however the authorization server spelled it. Servers rewrite
+ * space scopes at issuance: they materialize the space type's declared
+ * collections (`?collection=…&manage=…`) and may resolve `self` to the
+ * account's DID, so an exact string comparison wrongly reports "not granted"
+ * (seen on the POC site). Compared by what each permission allows instead.
+ */
+export function grantsCreatorSpacesScope(granted: string | undefined): boolean {
+  if (!granted) return false;
+  const have = granted
+    .split(/\s+/)
+    .filter((t) => t.startsWith("space:"))
+    .flatMap((t) => {
+      const p = SpacePermission.fromString(t);
+      return p ? [p] : [];
+    });
+  return creatorSpacesScope()
+    .split(" ")
+    .every((token) => {
+      const need = SpacePermission.fromString(token)!;
+      return have.some(
+        (g) =>
+          (g.spaceType === "*" || g.spaceType === need.spaceType) &&
+          (g.authority === "*" || g.authority === need.authority || g.authority.startsWith("did:")) &&
+          (g.skey === "*" || g.skey === need.skey) &&
+          (need.manage ?? []).every((m) => (g.manage ?? []).includes(m)) &&
+          need.action.every((a) => g.action.includes(a)),
+      );
+    });
+}
+
 /** The creator's key vault URI: `at:space/<did>/fans.foryour.keyVault/self`. */
 export function keyVaultUri(creatorDid: string): string {
   if (!isValidDid(creatorDid)) throw new TypeError(`Invalid DID: ${creatorDid}`);
