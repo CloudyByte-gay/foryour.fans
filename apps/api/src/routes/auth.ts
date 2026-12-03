@@ -167,6 +167,9 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
       }
     }
     await promoteAdminIfConfigured(prisma, user.did, adminDids);
+    await recordCreatorPdsUrl(prisma, session, user.did).catch((error: unknown) => {
+      request.log.warn({ err: error }, "could not record the creator's PDS host");
+    });
 
     const { sessionId, session: appSession } = await createAppSession(redis, assertDid(user.did));
 
@@ -253,5 +256,23 @@ export async function authRoutes(app: FastifyInstance, options: AuthRoutesOption
       role: user.role,
       status: user.status,
     };
+  });
+}
+
+/**
+ * Keeps `Creator.pdsUrl` current: the OAuth token's audience is the user's
+ * PDS. Spaces eligibility (supported hosts) and the sync worker read it;
+ * before this, only the Jetstream ingester ever set it, so a creator it
+ * hadn't seen read as "host not supported". Re-run at every login, so a
+ * creator who moves PDS is picked up.
+ */
+async function recordCreatorPdsUrl(prisma: PrismaClient, session: OAuthSession, did: string): Promise<void> {
+  if (typeof session.getTokenInfo !== "function") return;
+  const { aud } = await session.getTokenInfo(false);
+  if (!aud || !/^https?:\/\//.test(aud)) return;
+  // `NOT { pdsUrl: aud }` alone would skip NULL rows (SQL NULL semantics).
+  await prisma.creator.updateMany({
+    where: { did, OR: [{ pdsUrl: null }, { pdsUrl: { not: aud } }] },
+    data: { pdsUrl: aud },
   });
 }

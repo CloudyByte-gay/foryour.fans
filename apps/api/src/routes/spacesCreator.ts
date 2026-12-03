@@ -3,6 +3,7 @@ import {
   BASE_OAUTH_SCOPE,
   creatorSpacesScope,
   isSupportedSpacesHost,
+  resolveDid,
   type OAuthClientLike,
 } from "@foryour-fans/atproto";
 import { KeyVaultNotSetUpError, MIN_VAULT_PASSPHRASE_LENGTH, spacesRoutingFor, type CreatorKeyVault } from "@foryour-fans/content";
@@ -43,6 +44,12 @@ export interface SpacesCreatorRoutesOptions {
   keyVault?: CreatorKeyVault;
   /** Per-IP limit on the passphrase routes (each runs scrypt). */
   vaultRateLimitMax?: number;
+  /**
+   * Resolves a DID's PDS URL from its DID document. Used when a creator row
+   * has none yet: only the ingester and logins record it. Defaults to
+   * @foryour-fans/atproto's resolveDid; tests pass a fake.
+   */
+  resolvePdsUrl?: (did: string) => Promise<string | null>;
   creatorCohort: readonly string[];
   supportedHosts: readonly string[];
 }
@@ -94,6 +101,16 @@ export function grantsCreatorSpaces(scope: string | undefined): boolean {
 export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesCreatorRoutesOptions): Promise<void> {
   const { prisma, redis, oauthClient, isProduction } = options;
 
+  const resolvePdsUrl = options.resolvePdsUrl ?? (async (did: string) => (await resolveDid(did)).pdsUrl);
+
+  /** The creator, with `pdsUrl` filled in from their DID document if it was never recorded. */
+  const findCreator = async (did: string) => {
+    const creator = await prisma.creator.findUnique({ where: { did } });
+    if (!creator || creator.pdsUrl) return creator;
+    const pdsUrl = await resolvePdsUrl(did).catch(() => null);
+    return pdsUrl ? prisma.creator.update({ where: { id: creator.id }, data: { pdsUrl } }) : creator;
+  };
+
   const eligibility = (creator: { did: string; pdsUrl: string | null }): CreatorSpacesStatus["unavailableReason"] => {
     if (!options.contentEnabled) return "not-enabled";
     if (!options.creatorCohort.includes(creator.did)) return "not-in-early-access";
@@ -102,7 +119,7 @@ export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesC
   };
 
   app.get("/creators/me/spaces", { preHandler: [requireSession] }, async (request, reply) => {
-    const creator = await prisma.creator.findUnique({ where: { did: request.session!.did } });
+    const creator = await findCreator(request.session!.did);
     if (!creator) {
       return reply.status(404).send({ error: { message: "Not a creator yet.", statusCode: 404 } });
     }
@@ -152,7 +169,7 @@ export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesC
   });
 
   app.post("/creators/me/spaces/consent", { preHandler: [requireSession, requireCsrf] }, async (request, reply) => {
-    const creator = await prisma.creator.findUnique({ where: { did: request.session!.did } });
+    const creator = await findCreator(request.session!.did);
     if (!creator) {
       return reply.status(404).send({ error: { message: "Not a creator yet.", statusCode: 404 } });
     }
@@ -186,7 +203,7 @@ export async function spacesCreatorRoutes(app: FastifyInstance, options: SpacesC
       void reply.status(501).send({ error: { message: "Key vaults aren't available.", statusCode: 501 } });
       return null;
     }
-    const creator = await prisma.creator.findUnique({ where: { did: request.session!.did } });
+    const creator = await findCreator(request.session!.did);
     if (!creator) {
       void reply.status(404).send({ error: { message: "Not a creator yet.", statusCode: 404 } });
       return null;
