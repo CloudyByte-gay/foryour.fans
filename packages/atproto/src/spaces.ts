@@ -103,14 +103,19 @@ export function grantsCreatorSpacesScope(granted: string | undefined): boolean {
     .split(" ")
     .every((token) => {
       const need = SpacePermission.fromString(token)!;
-      return have.some(
-        (g) =>
+      const needManage: readonly string[] = need.manage ?? [];
+      const needAction: readonly string[] = need.action;
+      return have.some((g) => {
+        const gotManage: readonly string[] = g.manage ?? [];
+        const gotAction: readonly string[] = g.action;
+        return (
           (g.spaceType === "*" || g.spaceType === need.spaceType) &&
           (g.authority === "*" || g.authority === need.authority || g.authority.startsWith("did:")) &&
           (g.skey === "*" || g.skey === need.skey) &&
-          (need.manage ?? []).every((m) => (g.manage ?? []).includes(m)) &&
-          need.action.every((a) => g.action.includes(a)),
-      );
+          needManage.every((m) => gotManage.includes(m)) &&
+          needAction.every((a) => gotAction.includes(a))
+        );
+      });
     });
 }
 
